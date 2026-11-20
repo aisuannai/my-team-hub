@@ -1,0 +1,54 @@
+---
+name: Team Ops
+description: 多 agent 团队的操作手册：接入/移除项目、管理子项目 skill 与 MCP、新建 team 模式、验收。执行任何 /team 命令前加载。
+---
+
+# 多 Agent 团队操作手册
+
+本团队以 `muilt_agent_manager` 为唯一入口（orchestrator），子项目各自持有独立的 `.opencode/` 配置。注册表 `team/registry.json` 是单一事实来源，由 team-registry 插件自动注入会话上下文。
+
+## 铁律（历史踩坑沉淀，违反任何一条都会翻车）
+
+1. **子项目必须在 manager 的同级或独立目录**，绝不能放进 manager 子目录——OpenCode 配置按目录向上合并，放里面会继承主项目配置，隔离失效。
+2. **MCP 版本一律 pin 具体版本号**（如 `@playwright/mcp@0.0.86`），`@latest` 会漂移导致连接失败（实测 exit 255）。
+3. **按需安装**：子项目只配置它真正需要的 MCP/skill；不需要的全局件用「同名重声明 + `disabled: true`」在项目级覆盖。
+4. **worker.md 必须带权限基线**：deny `git push *`、deny `webfetch`（按需调整），mode: primary，汇报四项格式固定。
+5. **长任务包用文件派发**：任务说明写到临时 md 文件，`opencode run "请完成附件中的任务…" --file <路径>`；内嵌长 prompt 会被 shell 扫描器拒绝（invalid-structure）。
+6. **派发命令固定**：`opencode run "<自包含任务>" --agent worker --title "<tX-项目-关键词>" --archived --auto`，shell 工具的 workdir 设为目标项目目录。
+7. **确认分级**：子任务 ≥3、删文件、git push、装依赖 → 先用 question 工具征得用户确认；其余直接派发。
+8. **验收探测**：任何配置变更后跑 `opencode mcp list` + 隔离探测（见下），不要凭感觉认为配置生效。
+
+## 操作清单
+
+### 接入新项目（/team/add-project）
+
+1. 确认目标目录存在且在 manager 之外（铁律 1）
+2. 从 `team/templates/` 生成四件套：`AGENTS.md`、`.opencode/opencode.json`、`.opencode/agents/worker.md`、`.opencode/skills/<约定>/SKILL.md`，占位符按项目实际填写；MCP 只配需要的，pin 版本（铁律 3/2）
+3. 项目没有 git 仓库则 `git init`
+4. 用 `team_registry` 工具登记（action=add，capabilities 写清可承接的任务类型）
+5. 验收：该项目目录跑 `opencode mcp list` 确认连接状态；跑隔离探测：
+   `opencode run --agent worker "不要修改任何文件。只汇报：1) 可用 MCP server 及工具名 2) 可加载 skill 列表 3) 一句话角色自述 4) AGENTS.md 第一行" --auto`
+   核对：只出现本项目配置的东西；负向判据（别的项目的件）不出现
+6. 向用户汇报：生成的文件清单、registry 变更、探测结果
+
+### 移除项目（/team/remove-project）
+
+1. 用 `team_registry` 工具（action=remove）清登记
+2. 用 question 问用户：是否删除目录？默认保留（git 历史在）
+
+### 管理子项目 skill/MCP（/team/manage）
+
+1. 读该项目 `.opencode/opencode.json` 现状
+2. 按「按需安装」增删：新增 MCP 必须 pin 版本；新增 skill 落 `.opencode/skills/<id>/SKILL.md` 并更新项目 permissions 的 allow
+3. 改完必跑 `opencode mcp list`（该项目目录）验证，再按需跑隔离探测
+4. 同步更新 registry 该项目的 notes 字段（用 team_registry 工具）
+
+### 新建 team 模式（/team/new）
+
+1. 用 `team_registry` 工具登记 `teams.<name>`（projects 子集）
+2. 从 `team/templates/team-agent.md` 生成 `.opencode/agents/team/<name>.md`，填入 team 名
+3. 告知用户切换方式：TUI 里 `/agent team/<name>`，或 API switchAgent
+
+### 验收（/team/verify）
+
+对指定项目或全团队执行：服务健康（`opencode service status`）→ 各项目 `opencode mcp list` → 隔离探测（铁律 8 的命令）→ 汇总通过/失败表格。全程只读，不改文件。完整版标准见 TEST_PLAN.md。

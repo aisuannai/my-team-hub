@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "opencode-go/glm-5.3-flash",
+  "permissions": [
+    { "action": "skill", "resource": "*", "effect": "deny" },
+    { "action": "skill", "resource": "{{OWN_SKILL_ID}}", "effect": "allow" }
+  ],
+  "mcp": {
+    "servers": {
+      "{{MCP_NAME}}": {
+        "type": "{{LOCAL_OR_REMOTE}}",
+        "command": ["npx", "-y", "{{MCP_PACKAGE}}@{{PINNED_VERSION}}"],
+        "disabled": false
+      }
+    }
+  }
+}

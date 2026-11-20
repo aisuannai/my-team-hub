@@ -1,0 +1,29 @@
+{
+  "$comment": "团队项目注册表 —— 单一事实来源。由 team-registry 插件注入每个主会话上下文；变更请用 team_registry 工具（action: list/add/update/remove），不要手改此文件。",
+  "teams": {
+    "default": {
+      "description": "全部项目的默认编排（orchestrator）",
+      "projects": ["demo-backend", "demo-frontend"]
+    },
+    "fullstack": {
+      "description": "前后端联调团队",
+      "projects": ["demo-backend", "demo-frontend"]
+    }
+  },
+  "projects": {
+    "demo-backend": {
+      "directory": "D:/code/code/demo-backend",
+      "description": "Node 内置 http 的用户 API（端口 3000），零 npm 依赖",
+      "workerAgent": "worker",
+      "capabilities": ["API 实现/修改", "健康检查", "分页", "系统信息接口"],
+      "notes": "所有响应必须带 CORS 头；已配 MCP: sequential-thinking；skill: api-conventions"
+    },
+    "demo-frontend": {
+      "directory": "D:/code/code/demo-frontend",
+      "description": "纯静态 HTML/JS 页面，零构建零 npm 依赖",
+      "workerAgent": "worker",
+      "capabilities": ["页面实现/修改", "浏览器端到端验证（自带 playwright MCP）"],
+      "notes": "数据来自 http://localhost:3000；已配 MCP: playwright@0.0.86；skill: ui-conventions"
+    }
+  }
+}
