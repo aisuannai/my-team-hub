@@ -1,4 +1,4 @@
-import { For, Show, createResource } from "solid-js"
+import { For, Show, createResource, createSignal } from "solid-js"
 import { ComposerPill, MenuItem, Panel, Plugin } from "@opencode/plugin/gui"
 import { TeamKit } from "./rpc"
 
