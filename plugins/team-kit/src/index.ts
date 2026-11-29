@@ -231,6 +231,19 @@ export default Plugin.define({
             return { sessions: [] } as any
           }
         },
+        updateTeam: async (input: any) => {
+          const r = await readRegistry(hubDir!)
+          if (!r.ok) return { error: r.error } as any
+          const reg = r.value
+          const t = input.team as string
+          reg.teams[t] = {
+            description: input.description ?? reg.teams[t]?.description ?? "",
+            projects: input.projects as string[],
+          }
+          const { writeFile: w } = await import("node:fs/promises")
+          await w(join(hubDir!, REGISTRY_REL), JSON.stringify(reg, null, 2) + "\n", "utf8")
+          return { ok: true } as any
+        },
       })
       cleanups.push(() => rpcReg.dispose())
     }

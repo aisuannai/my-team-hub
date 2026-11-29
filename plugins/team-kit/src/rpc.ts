@@ -21,6 +21,20 @@ export const TeamKit = Rpc.define({
       input: emptyObject,
       output: { type: "object" },
     },
+    // 更新团队成员（GUI 编辑团队用）
+    updateTeam: {
+      input: {
+        type: "object",
+        properties: {
+          team: { type: "string" },
+          projects: { type: "array", items: { type: "string" } },
+          description: { type: "string" },
+        },
+        required: ["team", "projects"],
+        additionalProperties: false,
+      },
+      output: { type: "object" },
+    },
   },
   events: {},
 })

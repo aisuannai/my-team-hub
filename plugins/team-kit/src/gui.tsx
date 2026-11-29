@@ -172,6 +172,29 @@ export default Plugin.define({
           setTimeout(refetchAll, 500)
         } catch {}
       }
+      // 团队成员编辑：直接走 updateTeam RPC 改 registry，即改即生效
+      const [editingTeam, setEditingTeam] = createSignal("")
+      const [editSel, setEditSel] = createSignal<string[]>([])
+      const startEditTeam = (name: string, members: string[]) => {
+        setEditingTeam(name)
+        setEditSel([...members])
+      }
+      const toggleEditMember = (pn: string) => {
+        const cur = editSel()
+        setEditSel(cur.includes(pn) ? cur.filter((x) => x !== pn) : [...cur, pn])
+      }
+      const saveTeam = async () => {
+        const name = editingTeam()
+        if (!name) return
+        try {
+          await props.client.rpc(TeamKit).updateTeam({ team: name, projects: editSel() })
+          setLastAction(`✓ 团队 ${name} 成员已更新`)
+        } catch (e) {
+          setLastAction(`✗ 保存失败：${e?.message ?? String(e)}`)
+        }
+        setEditingTeam("")
+        setTimeout(refetchAll, 300)
+      }
 
       return (
         <div style="padding:12px; font-size:12px; overflow:auto; height:100%">
@@ -283,14 +306,53 @@ export default Plugin.define({
           <div style="font-weight:600; margin:10px 0 4px">团队</div>
           <For each={Object.entries(reg()?.teams ?? {})}>
             {([tname, t]: any) => (
-              <div style="display:flex; justify-content:space-between; align-items:center; padding:3px 0; border-bottom:1px dashed rgba(128,128,128,0.3)">
-                <span>
-                  <strong>{tname}</strong>
-                  <span style="opacity:0.6"> · {t.projects.join(", ")}</span>
-                </span>
-                <button type="button" style={btnStyle} onClick={() => switchTeam(tname)}>
-                  切换
-                </button>
+              <div style="padding:3px 0; border-bottom:1px dashed rgba(128,128,128,0.3)">
+                <div style="display:flex; justify-content:space-between; align-items:center">
+                  <span>
+                    <strong>{tname}</strong>
+                    <span style="opacity:0.6"> · {t.projects.join(", ")}</span>
+                  </span>
+                  <span style="display:flex; gap:6px">
+                    <button
+                      type="button"
+                      style={btnStyle}
+                      onClick={() => startEditTeam(tname, t.projects ?? [])}
+                    >
+                      编辑
+                    </button>
+                    <button type="button" style={btnStyle} onClick={() => switchTeam(tname)}>
+                      切换
+                    </button>
+                  </span>
+                </div>
+                <Show when={editingTeam() === tname}>
+                  <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:6px 0 2px">
+                    <For each={Object.keys(reg()?.projects ?? {})}>
+                      {(pn) => (
+                        <label style="display:flex; gap:3px; align-items:center; cursor:pointer">
+                          <input
+                            type="checkbox"
+                            checked={editSel().includes(pn)}
+                            onChange={() => toggleEditMember(pn)}
+                          />
+                          {pn}
+                        </label>
+                      )}
+                    </For>
+                    <button
+                      type="button"
+                      style={btnStyle}
+                      onClick={() => {
+                        void saveTeam()
+                      }}
+                    >
+                      保存
+                    </button>
+                    <button type="button" style={btnStyle} onClick={() => setEditingTeam("")}>
+                      取消
+                    </button>
+                  </div>
+                </Show>
               </div>
             )}
           </For>
