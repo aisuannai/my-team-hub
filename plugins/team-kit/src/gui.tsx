@@ -111,6 +111,9 @@ export default Plugin.define({
             </button>
           </div>
 
+          <Show when={reg()?.error}>
+            <div style="color:#e8a; margin-bottom:8px">RPC 错误：{String(reg()?.error)}</div>
+          </Show>
           <Show when={!reg.loading || reg()}>
             <For each={Object.entries(reg()?.projects ?? {})}>
               {([name, p]: any) => {
