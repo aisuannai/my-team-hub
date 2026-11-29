@@ -107,6 +107,7 @@ export default Plugin.define({
                 description: "更新 teams.<name>.projects 时使用（配合 team 参数）",
               },
               team: { type: "string", description: "team 键名（配合 projects 使用）" },
+              teamDescription: { type: "string", description: "新建/更新 team 时的一句话描述" },
             },
             required: ["action"],
             additionalProperties: false,
@@ -121,9 +122,11 @@ export default Plugin.define({
             if (a.action === "list") {
               return { content: JSON.stringify(reg, null, 2) }
             }
-            if (!name) return { content: "错误：该 action 需要 name 参数" }
+            if (!name && !(a.team && a.projects)) {
+              return { content: "错误：该 action 需要 name 参数（或提供 team + projects 更新团队）" }
+            }
 
-            if (a.action === "add" || a.action === "update") {
+            if (name && (a.action === "add" || a.action === "update")) {
               if (!a.directory || !a.description) {
                 return { content: "错误：add/update 项目需要 directory 与 description" }
               }
@@ -139,21 +142,24 @@ export default Plugin.define({
                 capabilities: a.capabilities ?? existing?.capabilities ?? [],
                 notes: a.notes ?? existing?.notes,
               }
-            } else if (a.action === "remove") {
+            } else if (name && a.action === "remove") {
               if (!reg.projects[name]) return { content: `错误：项目 ${name} 不存在` }
               delete reg.projects[name]
               for (const t of Object.values(reg.teams)) {
                 t.projects = t.projects.filter((p) => p !== name)
               }
+            } else if (!name) {
+              // team-only 更新：不涉及任何项目
             } else {
               return { content: `错误：未知 action ${a.action}` }
             }
 
             if (a.team && a.projects) {
               if (!reg.teams[a.team]) {
-                reg.teams[a.team] = { description: "", projects: a.projects }
+                reg.teams[a.team] = { description: a.teamDescription ?? "", projects: a.projects }
               } else {
                 reg.teams[a.team].projects = a.projects
+                if (a.teamDescription) reg.teams[a.team].description = a.teamDescription
               }
             }
 

@@ -5,7 +5,8 @@
       "description": "全部项目的默认编排（orchestrator）",
       "projects": [
         "demo-backend",
-        "demo-frontend"
+        "demo-frontend",
+        "pi-study"
       ]
     },
     "fullstack": {
@@ -13,6 +14,12 @@
       "projects": [
         "demo-backend",
         "demo-frontend"
+      ]
+    },
+    "learning": {
+      "description": "学习小组团队",
+      "projects": [
+        "demo-backend"
       ]
     }
   },
@@ -38,6 +45,18 @@
         "浏览器端到端验证（自带 playwright MCP）"
       ],
       "notes": "数据来自 http://localhost:3000；已配 MCP: playwright@0.0.86；skill: ui-conventions"
+    },
+    "pi-study": {
+      "directory": "D:/code/code/pi-study",
+      "description": "pi-coding-agent SDK（钉死 1.6.1）学习仓库：TS/ESM/NodeNext，ziliao 教程 + src 课程练习",
+      "workerAgent": "worker",
+      "capabilities": [
+        "pi SDK 机制讲解与实验",
+        "教程页面编写（ziliao）",
+        "课程练习实现（src）",
+        "SDK 符号核对（verify:symbols）"
+      ],
+      "notes": "练习脚本调用真实模型有费用，运行需用户确认；未配 MCP（按需安装），需要时用 /team/manage 加并 pin 版本；skill: pi-study-conventions"
     }
   }
 }
