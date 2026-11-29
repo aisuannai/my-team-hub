@@ -19,7 +19,8 @@
     "learning": {
       "description": "学习小组团队",
       "projects": [
-        "demo-backend"
+        "demo-backend",
+        "pi-study"
       ]
     }
   },
