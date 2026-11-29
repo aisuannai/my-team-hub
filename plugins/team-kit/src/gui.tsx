@@ -38,7 +38,7 @@ export default Plugin.define({
     // 作曲框上方的团队药丸
     const [pillReg, pillRefetch] = createResource<any>(async () => {
       try {
-        return await ctx.client.rpc(TeamKit).registry()
+        return await ctx.client.rpc(TeamKit).registry({})
       } catch {
         return undefined
       }
@@ -72,23 +72,23 @@ export default Plugin.define({
     function TeamView(props: { client: any }) {
       const [reg, refetchReg] = createResource<any>(async () => {
         try {
-          return await props.client.rpc(TeamKit).registry()
+          return await props.client.rpc(TeamKit).registry({})
         } catch (e) {
-          return { error: String(e) }
+          return { error: e?.message ? (e.message + " | " + JSON.stringify(e).slice(0, 300)) : JSON.stringify(e) }
         }
       })
       const [status, refetchStatus] = createResource<any>(async () => {
         try {
-          return await props.client.rpc(TeamKit).status()
+          return await props.client.rpc(TeamKit).status({})
         } catch (e) {
-          return { error: String(e) }
+          return { error: e?.message ? (e.message + " | " + JSON.stringify(e).slice(0, 300)) : JSON.stringify(e) }
         }
       })
       const [sessions, refetchSessions] = createResource<any>(async () => {
         try {
-          return await props.client.rpc(TeamKit).sessions()
+          return await props.client.rpc(TeamKit).sessions({})
         } catch (e) {
-          return { error: String(e) }
+          return { error: e?.message ? (e.message + " | " + JSON.stringify(e).slice(0, 300)) : JSON.stringify(e) }
         }
       })
       const refetchAll = () => {
@@ -182,3 +182,4 @@ export default Plugin.define({
     }
   },
 })
+
