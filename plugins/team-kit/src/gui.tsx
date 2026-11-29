@@ -104,7 +104,7 @@ export default Plugin.define({
             <strong>Team</strong>
             <button
               type="button"
-              style="cursor:pointer; border:1px solid #ccc; border-radius:6px; padding:2px 10px"
+              style="cursor:pointer; border:1px solid rgba(128,128,128,0.45); background:rgba(128,128,128,0.12); color:inherit; border-radius:6px; padding:2px 10px"
               onClick={refetchAll}
             >
               刷新
@@ -120,7 +120,7 @@ export default Plugin.define({
                 const st = () => (status()?.projects ?? []).find((x: any) => x.name === name)
                 return (
                   <div
-                    style="border:1px solid #ddd; border-radius:8px; padding:8px 10px; margin-bottom:8px"
+                    style="border:1px solid rgba(128,128,128,0.35); border-radius:8px; padding:8px 10px; margin-bottom:8px"
                   >
                     <div style="font-weight:600">{name}</div>
                     <div style="opacity:0.7; margin:2px 0">{p.directory}</div>
@@ -130,7 +130,7 @@ export default Plugin.define({
                         <For each={p.capabilities ?? []}>
                           {(c) => (
                             <span
-                              style="background:#eef; border-radius:10px; padding:1px 8px"
+                              style="background:rgba(128,128,128,0.15); border:1px solid rgba(128,128,128,0.4); border-radius:10px; padding:1px 8px; color:inherit"
                             >
                               {c}
                             </span>
@@ -143,8 +143,10 @@ export default Plugin.define({
                         <For each={st()?.mcp ?? []}>
                           {(m: any) => (
                             <span
-                              style={`border-radius:10px; padding:1px 8px; ${
-                                m.disabled ? "background:#f4f4f4; opacity:0.5" : "background:#e8f5e9"
+                              style={`border-radius:10px; padding:1px 8px; color:inherit; ${
+                                m.disabled
+                                  ? "background:rgba(128,128,128,0.1); border:1px solid rgba(128,128,128,0.35); opacity:0.55"
+                                  : "background:rgba(74,222,128,0.14); border:1px solid rgba(74,222,128,0.5)"
                               }`}
                             >
                               {m.disabled ? "○" : "✓"} {m.name}
@@ -169,7 +171,7 @@ export default Plugin.define({
           >
             <For each={sessions()?.sessions ?? []}>
               {(s: any) => (
-                <div style="padding:3px 0; border-bottom:1px dashed #eee">
+                <div style="padding:3px 0; border-bottom:1px dashed rgba(128,128,128,0.3)">
                   <span>{s.outcome === "succeeded" ? "✅" : s.outcome === "failed" ? "❌" : "•"} </span>
                   {s.title}
                   <span style="opacity:0.5"> · {String(s.directory).split("\\").pop()}</span>
