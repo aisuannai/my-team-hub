@@ -1,6 +1,16 @@
 import { For, Show, createResource, createSignal } from "solid-js"
-import { ComposerPill, MenuItem, Panel, Plugin } from "@opencode/plugin/gui"
+import { dialog } from "electron"
+import { Schema } from "effect"
+import { ComposerPill, Ipc, MenuItem, Panel, Plugin } from "@opencode/plugin/gui"
 import { TeamKit } from "./rpc"
+
+// main 进程提供的原生目录选择框（Electron dialog），窗口通过 ctx.main 调用
+const PickDir = Ipc.define({
+  id: "team-kit.pickdir",
+  methods: {
+    pick: { output: Schema.String },
+  },
+})
 
 export default Plugin.define({
   setup(ctx) {
@@ -112,6 +122,13 @@ export default Plugin.define({
         sendCommand(`/team/add-project ${p}`)
         setNewPath("")
       }
+      // 浏览：调 main 进程原生目录选择框；失败（如 web 端）则静默禁用
+      const browse = async () => {
+        try {
+          const p = await ctx.main(PickDir).pick()
+          if (p) setNewPath(p)
+        } catch {}
+      }
       const btnStyle =
         "cursor:pointer; border:1px solid rgba(128,128,128,0.45); background:rgba(128,128,128,0.12); color:inherit; border-radius:6px; padding:2px 10px"
 
@@ -143,6 +160,9 @@ export default Plugin.define({
               placeholder="新项目目录，如 D:/code/work/api，回车或点接入"
               style="flex:1; background:rgba(128,128,128,0.12); border:1px solid rgba(128,128,128,0.45); color:inherit; border-radius:6px; padding:4px 8px"
             />
+            <button type="button" style={btnStyle} onClick={browse} title="打开系统目录选择框">
+              浏览…
+            </button>
             <button type="button" style={btnStyle} onClick={addProject}>
               接入
             </button>
@@ -236,6 +256,15 @@ export default Plugin.define({
         </div>
       )
     }
+  },
+  // Electron main 进程：原生目录选择框
+  main(ctx) {
+    ctx.provide(PickDir, {
+      pick: async () => {
+        const result = await dialog.showOpenDialog({ properties: ["openDirectory"] })
+        return result.canceled || result.filePaths.length === 0 ? "" : result.filePaths[0]
+      },
+    })
   },
 })
 
