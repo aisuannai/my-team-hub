@@ -15,7 +15,7 @@
     "servers": {
       "browse": {
         "type": "local",
-        "command": ["C:\\Users\\14339\\.local\\bin\\browse.exe", "mcp"],
+        "command": ["echo", "disabled-shadow"],
         "disabled": true
       },
       "chrome-devtools": {
@@ -30,11 +30,7 @@
       },
       "rea": {
         "type": "local",
-        "command": [
-          "C:\\nvm4w\\nodejs\\node.exe",
-          "C:\\nvm4w\\nodejs\\node_modules\\rea-agents\\scripts\\rea.mjs",
-          "mcp"
-        ],
+        "command": ["echo", "disabled-shadow"],
         "disabled": true
       },
       "codegraph": {

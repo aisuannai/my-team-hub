@@ -42,7 +42,7 @@ opencode
 
 它会自动完成：从 `team/templates/` 生成子项目四件套（AGENTS.md / opencode.json / worker agent / 约定 skill）、按需配置 MCP（pin 版本）、git init（若无）、登记 `team/registry.json`、跑隔离探测验收。
 
-> 本 kit 自带的 demo-backend / demo-frontend 是示例项目，接入你自己的项目后可用 `/team/remove-project demo-backend` 清掉（目录默认保留）。
+> demo-backend / demo-frontend / pi-study 是作者本机的示例项目，**不在仓库里**；你按上一条接入自己的项目即可，各自独立、互不影响。
 
 ## 日常使用
 
