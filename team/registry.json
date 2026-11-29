@@ -48,7 +48,7 @@
         "课程练习实现（src）",
         "SDK 符号核对（verify:symbols）"
       ],
-      "notes": "练习脚本调用真实模型有费用，运行需用户确认；未配 MCP（按需安装），需要时用 /team/manage 加并 pin 版本；skill: pi-study-conventions"
+      "notes": "练习脚本调用真实模型有费用，运行需用户确认；已配 MCP: browse（本机 browse.exe，2026-11-29 经用户批准启用，用于页面调试）；skill: pi-study-conventions"
     }
   }
 }

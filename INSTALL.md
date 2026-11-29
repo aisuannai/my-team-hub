@@ -34,7 +34,8 @@ opencode
 
 ## 日常使用
 
-- 直接对 orchestrator 说需求："后端加 xx 接口，前端调用它"——拆分、派发、中转、汇总全自动
+- 直接对 orchestrator 说需求："后端加 xx 接口，前端调用它"——orchestrator 只负责指路和转办；任务落在 fullstack 团队头手上后，拆分、派发、中转、汇总全自动
+- 查询类问题（"学到哪了 / 接口什么样"）同样告诉 orchestrator，它会转成查询任务单交给对应团队头，不自己翻子项目
 - 管理命令：`/team/status`（体检）、`/team/manage`（改子项目 skill/MCP）、`/team/new`（新建 team 模式）、`/team/verify`（验收）
 - 切换 team：`/agent team/fullstack`（切回 `/agent orchestrator`）
 
