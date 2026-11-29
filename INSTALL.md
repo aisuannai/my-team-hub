@@ -64,4 +64,12 @@ OpenCode 会热加载配置变化；若插件逻辑有变，重启一次 `openco
 
 - **v1（当前）**：Git 模板仓库形态，零 npm 发布成本
 - **v2（可选）**：server 插件发布为 npm 包（`"plugins": ["opencode-team-kit"]`），支持 `opencode plugin update` 统一升级
-- **v3（可选）**：同一 npm 包加 GUI part，OpenCode Desktop 出可视化 Team 面板（API 为 experimental）
+- **v3（已实装，v1.0）**：GUI part 已随包提供。激活方法：在**全局** `~/.config/opencode/opencode.json(c)` 加一行（Desktop 的 GUI 只从全局配置加载）：
+
+  ```jsonc
+  "plugins": [
+    { "package": "<本仓库绝对路径>/.opencode/plugins/team-kit" }
+  ]
+  ```
+
+  然后重启 OpenCode Desktop 打开本 hub 项目：侧边栏 **+** 菜单 → "Team 面板"（项目卡片、各项目 MCP/skill 状态、最近派发会话），输入框上方有 "Team · N 项目" 药丸。插件内置 hub 守卫：只在存在 `team/registry.json` 的目录激活，全局加载不会污染其他项目。首次构建 GUI bundle：`cd .opencode/plugins/team-kit && npm install && npx vite build`（本仓库已含构建产物 dist/，克隆即用）。

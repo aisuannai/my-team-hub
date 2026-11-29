@@ -1,0 +1,180 @@
+import { For, Show, createResource } from "solid-js"
+import { ComposerPill, MenuItem, Panel, Plugin } from "@opencode/plugin/gui"
+import { TeamKit } from "./rpc"
+
+export default Plugin.define({
+  setup(ctx) {
+    const tab = {
+      id: "main",
+      get title() {
+        return "Team"
+      },
+      closable: "compact" as const,
+      fallback: true,
+    }
+
+    const openPanel = () => {
+      const session = ctx.sessions.current()
+      if (session) ctx.layout.open(`${ctx.id}:team`, session)
+    }
+
+    // 侧边 + 菜单启动器
+    ctx.add(MenuItem, () => ({
+      menu: "session.panel",
+      id: "team",
+      title: "Team 面板",
+      icon: "folder",
+      run: openPanel,
+    }))
+
+    ctx.add(Panel, {
+      id: "team",
+      region: "side",
+      list: () => [tab],
+      render: () => <TeamView client={ctx.client} />,
+    })
+
+    // 作曲框上方的团队药丸
+    const [pillReg, pillRefetch] = createResource<any>(async () => {
+      try {
+        return await ctx.client.rpc(TeamKit).registry()
+      } catch {
+        return undefined
+      }
+    })
+
+    ctx.add(ComposerPill, {
+      id: "team",
+      show: () => {
+        const r = pillReg()
+        if (!r || !r.projects) return undefined
+        const rows = Object.entries(r.projects).map(([k, v]: any) => ({
+          id: k,
+          label: k,
+          detail: v.directory,
+          run: openPanel,
+        }))
+        return {
+          icon: "folder",
+          label: `Team · ${rows.length} 项目`,
+          title: "团队项目",
+          rows,
+        }
+      },
+    })
+
+    // 面板打开时刷新药丸数据
+    const origOpen = openPanel
+    void origOpen
+    void pillRefetch
+
+    function TeamView(props: { client: any }) {
+      const [reg, refetchReg] = createResource<any>(async () => {
+        try {
+          return await props.client.rpc(TeamKit).registry()
+        } catch (e) {
+          return { error: String(e) }
+        }
+      })
+      const [status, refetchStatus] = createResource<any>(async () => {
+        try {
+          return await props.client.rpc(TeamKit).status()
+        } catch (e) {
+          return { error: String(e) }
+        }
+      })
+      const [sessions, refetchSessions] = createResource<any>(async () => {
+        try {
+          return await props.client.rpc(TeamKit).sessions()
+        } catch (e) {
+          return { error: String(e) }
+        }
+      })
+      const refetchAll = () => {
+        refetchReg()
+        refetchStatus()
+        refetchSessions()
+        pillRefetch()
+      }
+
+      return (
+        <div style="padding:12px; font-size:12px; overflow:auto; height:100%">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px">
+            <strong>Team</strong>
+            <button
+              type="button"
+              style="cursor:pointer; border:1px solid #ccc; border-radius:6px; padding:2px 10px"
+              onClick={refetchAll}
+            >
+              刷新
+            </button>
+          </div>
+
+          <Show when={!reg.loading || reg()}>
+            <For each={Object.entries(reg()?.projects ?? {})}>
+              {([name, p]: any) => {
+                const st = () => (status()?.projects ?? []).find((x: any) => x.name === name)
+                return (
+                  <div
+                    style="border:1px solid #ddd; border-radius:8px; padding:8px 10px; margin-bottom:8px"
+                  >
+                    <div style="font-weight:600">{name}</div>
+                    <div style="opacity:0.7; margin:2px 0">{p.directory}</div>
+                    <div style="margin:4px 0">{p.description}</div>
+                    <Show when={(p.capabilities ?? []).length}>
+                      <div style="display:flex; flex-wrap:wrap; gap:4px; margin:4px 0">
+                        <For each={p.capabilities ?? []}>
+                          {(c) => (
+                            <span
+                              style="background:#eef; border-radius:10px; padding:1px 8px"
+                            >
+                              {c}
+                            </span>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                    <Show when={(st()?.mcp ?? []).length}>
+                      <div style="display:flex; flex-wrap:wrap; gap:4px; margin:4px 0">
+                        <For each={st()?.mcp ?? []}>
+                          {(m: any) => (
+                            <span
+                              style={`border-radius:10px; padding:1px 8px; ${
+                                m.disabled ? "background:#f4f4f4; opacity:0.5" : "background:#e8f5e9"
+                              }`}
+                            >
+                              {m.disabled ? "○" : "✓"} {m.name}
+                            </span>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                    <Show when={(st()?.skills ?? []).length}>
+                      <div style="opacity:0.75">skills: {(st()?.skills ?? []).join(", ")}</div>
+                    </Show>
+                  </div>
+                )
+              }}
+            </For>
+          </Show>
+
+          <div style="font-weight:600; margin:10px 0 4px">最近会话</div>
+          <Show
+            when={!sessions.loading || sessions()}
+            fallback={<div style="opacity:0.6">加载中…</div>}
+          >
+            <For each={sessions()?.sessions ?? []}>
+              {(s: any) => (
+                <div style="padding:3px 0; border-bottom:1px dashed #eee">
+                  <span>{s.outcome === "succeeded" ? "✅" : s.outcome === "failed" ? "❌" : "•"} </span>
+                  {s.title}
+                  <span style="opacity:0.5"> · {String(s.directory).split("\\").pop()}</span>
+                </div>
+              )}
+            </For>
+          </Show>
+        </div>
+      )
+    }
+  },
+})

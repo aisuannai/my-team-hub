@@ -1,10 +1,10 @@
-// team-registry：多 agent 团队的注册表管理插件
-// 职责边界（与 commands/skill 分层）：
-//   本插件只管"数据与状态"——读写 team/registry.json、把注册表注入会话上下文。
-//   流程知识（怎么接入项目等）在 .opencode/commands/team/ 与 skills/team-ops。
+// team-kit 插件 server part：
+//   1) team_registry 工具 + 会话上下文注册表注入（自 v1 team-registry 迁移）
+//   2) TeamKit RPC，供 GUI 面板与外部客户端读取团队状态
 import { Plugin } from "@opencode/plugin"
 import { join } from "node:path"
-import { readFile, writeFile } from "node:fs/promises"
+import { readFile, readdir, writeFile } from "node:fs/promises"
+import { TeamKit } from "./rpc"
 
 const REGISTRY_REL = join("team", "registry.json")
 
@@ -36,11 +36,21 @@ async function readRegistry(
 }
 
 export default Plugin.define({
-  id: "team-registry",
+  id: "team-kit",
   async setup(ctx) {
     const dir = ctx.location.directory
 
-    // 1) 把注册表动态注入本 location 的每个会话上下文（每次模型请求时读取，改了立即生效）
+    // Hub 守卫：本插件可能被全局配置加载到所有项目 location。
+    // 只有存在 team/registry.json 的目录（团队 hub，即 manager）才激活能力，
+    // 其他 location 一律静默跳过，避免误建注册表或注入无关上下文。
+    let hub = false
+    try {
+      await readFile(join(dir, REGISTRY_REL), "utf8")
+      hub = true
+    } catch {}
+    if (!hub) return
+
+    // —— 1) 注册表注入每个会话上下文 ——
     const hookReg = await ctx.session.hook("context", async (event: any) => {
       const result = await readRegistry(dir)
       if (result.ok) {
@@ -54,7 +64,7 @@ export default Plugin.define({
       }
     })
 
-    // 2) 结构化管理工具，agent 不再手改 JSON
+    // —— 2) 结构化管理工具 ——
     const toolReg = await ctx.tool.transform((editor) => {
       editor.namespace({ name: "team", description: "多 agent 团队管理" })
       editor.add({
@@ -96,7 +106,6 @@ export default Plugin.define({
           if (a.action === "list") {
             return { content: JSON.stringify(reg, null, 2) }
           }
-
           if (!name) return { content: "错误：该 action 需要 name 参数" }
 
           if (a.action === "add" || a.action === "update") {
@@ -139,9 +148,71 @@ export default Plugin.define({
       })
     })
 
+    // —— 3) RPC：GUI 面板数据源 ——
+    const rpcReg = await ctx.rpc.register(TeamKit, {
+      registry: async () => {
+        const r = await readRegistry(dir)
+        return r.ok ? (r.value as any) : {}
+      },
+      status: async () => {
+        const r = await readRegistry(dir)
+        if (!r.ok) return { projects: [] }
+        const projects = await Promise.all(
+          Object.entries(r.value.projects).map(async ([name, p]) => {
+            let mcp: { name: string; disabled: boolean }[] = []
+            let skills: string[] = []
+            try {
+              const cfg = JSON.parse(
+                await readFile(join(p.directory, ".opencode", "opencode.json"), "utf8"),
+              )
+              const servers = cfg?.mcp?.servers ?? {}
+              mcp = Object.entries(servers).map(([n, s]: any) => ({
+                name: n,
+                disabled: !!s?.disabled,
+              }))
+            } catch {}
+            try {
+              const entries = await readdir(join(p.directory, ".opencode", "skills"), {
+                withFileTypes: true,
+              })
+              skills = entries.filter((e) => e.isDirectory()).map((e) => e.name)
+            } catch {}
+            return {
+              name,
+              directory: p.directory,
+              description: p.description,
+              capabilities: p.capabilities ?? [],
+              mcp,
+              skills,
+            }
+          }),
+        )
+        return { projects } as any
+      },
+      sessions: async () => {
+        try {
+          const page: any = await ctx.session.list({ directory: dir, limit: 12 })
+          const items: any[] = page?.data ?? page?.sessions ?? []
+          const sessions = items
+            .filter((s) => s?.title)
+            .slice(0, 10)
+            .map((s) => ({
+              title: s.title,
+              outcome: s.outcome ?? "unknown",
+              directory: s?.location?.directory ?? "",
+              tokens: s?.tokens?.input ?? 0,
+            }))
+          return { sessions } as any
+        } catch {
+          return { sessions: [] } as any
+        }
+      },
+    })
+
     return () => {
       void hookReg.dispose()
       void toolReg.dispose()
+      void rpcReg.dispose()
     }
   },
 })
