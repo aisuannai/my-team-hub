@@ -16,9 +16,6 @@
 
 ## 团队与项目
 
-| 团队 | agent | 项目 |
-| --- | --- | --- |
-| fullstack | team/fullstack | demo-backend、demo-frontend |
-| learning | team/learning | pi-study |
+见会话注入的 `<team_registry>` 块（`team/registry.json`，单一事实来源）。本文件不维护静态团队清单；接入/移除项目用 `/team/add-project`、`/team/remove-project`，新建 team 用 `/team/new`。
 
 各项目的 skill / MCP / command / AGENTS.md 由各项目独立配置，主项目不掺和。团队操作（接入/移除项目、管理配置、新建 team、验收）使用 `/team/*` 命令，操作手册在 `.opencode/skills/team-ops/SKILL.md`。

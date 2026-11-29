@@ -19,6 +19,18 @@ opencode
 
 启动后 OpenCode 会自动加载：orchestrator agent（默认）、`/team` 命令组、team-ops 操作手册、team-registry 插件（注册表工具 + 上下文注入）。
 
+## 克隆后初始化清单（每台新电脑必做）
+
+本仓库只含 **kit 骨架**；注册表和团队头 agent 是各机器的实例数据，**不入库**，clone 后从零建档：
+
+1. **选模型**：`.opencode/opencode.json` 里的 `"model"` 写的是原作者的 provider，先 `/models` 登录并换成你自己的，否则会话起不来
+2. **恢复空注册表**：`copy team\registry.example.json team\registry.json`（GUI Team 面板和 team_registry 工具都以该文件存在为前提）
+3. **接入项目**：对 orchestrator 逐个执行 `/team/add-project <路径>`（见下节，会自动生成子项目四件套并登记）
+4. **重建团队头**：`/team/new <团队名> <项目名...>`，每个团队一条；团队头 agent（`.opencode/agents/team/<名>.md`）由模板生成，属实例数据
+5. **验收**：`/team/verify` 全绿即就绪
+
+> 原 `fullstack` / `learning` 两个团队头与 demo 项目是作者本机的实例，**不在仓库里**；想跑示例项目可自行 add-project 同名项目。
+
 ## 接入你的项目
 
 对 orchestrator 逐个执行（每个项目一条）：
@@ -52,6 +64,7 @@ opencode
 - 模型 API key（建议环境变量）
 - `~/.config/opencode/` 下的个人全局配置（全局 agents/skills/主题等）
 - 各项目自己的代码仓库（正常各自 git clone）
+- `team/registry.json` 与 `.opencode/agents/team/*.md`（实例数据，见上文初始化清单）
 
 ## 升级本 kit
 

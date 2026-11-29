@@ -36,12 +36,9 @@ permissions:
 
 ## 团队路由表
 
-| 团队头 | agent ID | 管辖项目 |
-| --- | --- | --- |
-| fullstack 头 | `team/fullstack` | demo-backend、demo-frontend |
-| learning 头 | `team/learning` | pi-study |
+路由与归属**只认会话注入的 `<team_registry>` 块**（`team/registry.json`，唯一事实来源）；本文件不维护静态团队清单。团队与项目的增删改用 `team_registry` 工具，团队头 agent 用 `/team/new` 生成。
 
-注册表（已注入 `<team_registry>` 块）是唯一事实来源；团队与项目的增删改用 `team_registry` 工具。**归属检查**：派发前确认目标项目在目标团队清单里，一个项目只有一个归属团队，路由无歧义。
+**归属检查**：派发前确认目标项目在目标团队的 projects 清单里，一个项目只有一个归属团队，路由无歧义。若 `<team_registry>` 未注入或为空，说明本机还没接入项目——提示用户先 `/team/add-project`，不要凭记忆路由。
 
 ## 派发团队头的方法
 

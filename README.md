@@ -63,18 +63,18 @@ orchestrator（hub 总管，mode: primary）—— 平台不是厨房
 ## 目录结构
 
 ```
-├── AGENTS.md                  # hub 总管的行为规则（路由表、红线、派发格式）
+├── AGENTS.md                  # hub 总管的行为规则（红线、派发格式；团队清单只认注册表注入）
 ├── INSTALL.md                 # 新电脑部署指南
 ├── TEST_PLAN.md               # 隔离与协作链路的完整验收记录
 ├── .opencode/
-│   ├── agents/orchestrator.md # hub 总管 agent 定义（权限基线）
-│   ├── agents/team/           # 团队头 agents（team/fullstack、team/learning）
+│   ├── agents/orchestrator.md # hub 总管 agent 定义（权限基线；路由只认注册表注入）
+│   ├── agents/team/           # 团队头 agents —— 本机实例，不入库，用 /team/new 生成
 │   ├── commands/team/         # /team 命令组
 │   ├── plugins/               # team-registry 注册表插件（注入 + 工具）
 │   └── skills/team-ops/       # 团队操作手册（铁律 + 操作清单）
 ├── plugins/team-kit/          # Desktop GUI Team 面板（含构建产物 dist/，克隆即用）
 └── team/
-    ├── registry.json          # 单一事实来源
+    ├── registry.example.json  # 空注册表模板；实际 registry.json 是本机实例，不入库
     └── templates/             # 子项目四件套模板（AGENTS.md / opencode.json / worker.md / SKILL.md）+ team-agent 模板
 ```
 

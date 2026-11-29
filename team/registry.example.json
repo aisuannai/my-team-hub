@@ -1,0 +1,5 @@
+{
+  "$comment": "团队项目注册表 —— 单一事实来源（本机实例数据，不入库；首次使用复制本文件为 team/registry.json，或直接用 /team/add-project 从零登记）。",
+  "teams": {},
+  "projects": {}
+}
