@@ -6,6 +6,7 @@
 // 全局配置示例：
 //   "plugins": [{ "package": "<kit绝对路径>/plugins/team-kit", "options": { "hub": "<kit绝对路径>" } }]
 import { Plugin } from "@opencode/plugin"
+import { TeamKit } from "./rpc.js"
 import { join } from "node:path"
 import { readFile, readdir, writeFile } from "node:fs/promises"
 
