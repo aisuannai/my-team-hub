@@ -13,9 +13,10 @@ export default Plugin.define({
       fallback: true,
     }
 
+    // 面板 tab 的布局 key 是 <plugin id>:<tab id>（tab id 为 "main"，不是 panel id）
     const openPanel = () => {
-      const session = ctx.sessions.current()
-      if (session) ctx.layout.open(`${ctx.id}:team`, session)
+      const session = ctx.sessions.current() ?? ctx.sessions.list()[0]
+      if (session) ctx.layout.open(`${ctx.id}:main`, session, { tab: "select" })
     }
 
     // 侧边 + 菜单启动器
