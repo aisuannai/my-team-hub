@@ -132,6 +132,31 @@ export default Plugin.define({
       const btnStyle =
         "cursor:pointer; border:1px solid rgba(128,128,128,0.45); background:rgba(128,128,128,0.12); color:inherit; border-radius:6px; padding:2px 10px"
 
+      // —— 团队管理：列表 + 新建 + 切换（切换用原生 switchAgent API）——
+      const [teamName, setTeamName] = createSignal("")
+      const [teamProjects, setTeamProjects] = createSignal<string[]>([])
+      const toggleTeamProject = (name: string) => {
+        const cur = teamProjects()
+        setTeamProjects(cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name])
+      }
+      const createTeam = () => {
+        const n = teamName().trim()
+        const ps = teamProjects()
+        if (!n || ps.length === 0) return
+        sendCommand(`/team/new ${n} ${ps.join(" ")}`)
+        setTeamName("")
+        setTeamProjects([])
+      }
+      const switchTeam = async (name: string) => {
+        const session = props.getSession()
+        if (!session) return
+        const agent = name === "default" ? "orchestrator" : `team/${name}`
+        try {
+          await session.server.client.session.switchAgent({ sessionID: session.id, agent })
+          setTimeout(refetchAll, 500)
+        } catch {}
+      }
+
       return (
         <div style="padding:12px; font-size:12px; overflow:auto; height:100%">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px">
@@ -237,6 +262,45 @@ export default Plugin.define({
               }}
             </For>
           </Show>
+
+          <div style="font-weight:600; margin:10px 0 4px">团队</div>
+          <For each={Object.entries(reg()?.teams ?? {})}>
+            {([tname, t]: any) => (
+              <div style="display:flex; justify-content:space-between; align-items:center; padding:3px 0; border-bottom:1px dashed rgba(128,128,128,0.3)">
+                <span>
+                  <strong>{tname}</strong>
+                  <span style="opacity:0.6"> · {t.projects.join(", ")}</span>
+                </span>
+                <button type="button" style={btnStyle} onClick={() => switchTeam(tname)}>
+                  切换
+                </button>
+              </div>
+            )}
+          </For>
+          <div style="display:flex; gap:6px; margin:8px 0 4px; flex-wrap:wrap; align-items:center">
+            <input
+              type="text"
+              value={teamName()}
+              onInput={(e) => setTeamName(e.currentTarget.value)}
+              placeholder="新团队名"
+              style="width:110px; background:rgba(128,128,128,0.12); border:1px solid rgba(128,128,128,0.45); color:inherit; border-radius:6px; padding:4px 8px"
+            />
+            <For each={Object.keys(reg()?.projects ?? {})}>
+              {(pn) => (
+                <label style="display:flex; gap:3px; align-items:center; cursor:pointer">
+                  <input
+                    type="checkbox"
+                    checked={teamProjects().includes(pn)}
+                    onChange={() => toggleTeamProject(pn)}
+                  />
+                  {pn}
+                </label>
+              )}
+            </For>
+            <button type="button" style={btnStyle} onClick={createTeam}>
+              新建
+            </button>
+          </div>
 
           <div style="font-weight:600; margin:10px 0 4px">最近会话</div>
           <Show

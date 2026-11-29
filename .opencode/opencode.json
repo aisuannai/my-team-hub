@@ -4,6 +4,7 @@
   "default_agent": "orchestrator",
   "permissions": [
     { "action": "skill", "resource": "*", "effect": "deny" },
+    { "action": "skill", "resource": "team-ops", "effect": "allow" },
     { "action": "shell", "resource": "opencode run *", "effect": "allow" },
     { "action": "shell", "resource": "opencode api *", "effect": "allow" },
     { "action": "shell", "resource": "git push *", "effect": "deny" },
