@@ -1,6 +1,5 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "opencode-go/glm-5.3-flash",
   "default_agent": "orchestrator",
   "permissions": [
     { "action": "skill", "resource": "*", "effect": "deny" },

@@ -23,7 +23,7 @@ opencode
 
 本仓库只含 **kit 骨架**；注册表和团队头 agent 是各机器的实例数据，**不入库**，clone 后从零建档：
 
-1. **选模型**：`.opencode/opencode.json` 里的 `"model"` 写的是原作者的 provider，先 `/models` 登录并换成你自己的，否则会话起不来
+1. **选模型**：本 kit **不预设任何模型**（模型默认值属于机器本地层，放你的全局配置 `~/.config/opencode/opencode.json`）。首次启动用 `/models` 登录你的 provider 并选定默认模型，否则会话起不来
 2. **恢复空注册表**：`copy team\registry.example.json team\registry.json`（GUI Team 面板和 team_registry 工具都以该文件存在为前提）
 3. **接入项目**：对 orchestrator 逐个执行 `/team/add-project <路径>`（见下节，会自动生成子项目四件套并登记）
 4. **重建团队头**：`/team/new <团队名> <项目名...>`，每个团队一条；团队头 agent（`.opencode/agents/team/<名>.md`）由模板生成，属实例数据
