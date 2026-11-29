@@ -102,11 +102,11 @@ export default Plugin.define({
         }
       })
       const refetchAll = () => {
-        refetchReg()
-        refetchStatus()
-        refetchSessions()
-        pillRefetch()
+        void Promise.all([refetchReg(), refetchStatus(), refetchSessions(), pillRefetch()]).then(
+          () => setFetchedAt(new Date().toLocaleTimeString()),
+        )
       }
+      const [fetchedAt, setFetchedAt] = createSignal("")
 
       // GUI 只触发命令，实际流程（模板生成/registry 登记/隔离验收）由当前会话的 agent 执行
       const [newPath, setNewPath] = createSignal("")
@@ -161,6 +161,7 @@ export default Plugin.define({
         <div style="padding:12px; font-size:12px; overflow:auto; height:100%">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px">
             <strong>Team</strong>
+            <span style="opacity:0.5; margin-left:8px">{fetchedAt()}</span>
             <button
               type="button"
               style="cursor:pointer; border:1px solid rgba(128,128,128,0.45); background:rgba(128,128,128,0.12); color:inherit; border-radius:6px; padding:2px 10px"
