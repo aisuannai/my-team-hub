@@ -1,0 +1,67 @@
+# OpenCode Team Kit — 安装到新电脑指南
+
+把多 agent 团队协作能力带到任意一台新电脑：装好本仓库后，你指定的几个项目就能像一个团队一样干活（orchestrator 编排 + 各项目 worker 隔离执行）。
+
+## 前置要求（每台电脑一次）
+
+1. **OpenCode**：`npm install -g opencode`（或参考 opencode.ai 官方安装方式）
+2. **Node.js ≥ 20**（子项目 MCP server 用 npx 启动）
+3. **Git**（本 kit 与各项目都需要）
+4. **模型登录**：在 manager 目录打开 `opencode`，用 `/models` 选择 provider 并登录；或给本 kit 的 `.opencode/opencode.json` 与各项目配置改用 `{env:XXX_API_KEY}` 环境变量
+
+## 安装步骤
+
+```bash
+git clone <本仓库地址> D:\code\my-team-hub
+cd D:\code\my-team-hub
+opencode
+```
+
+启动后 OpenCode 会自动加载：orchestrator agent（默认）、`/team` 命令组、team-ops 操作手册、team-registry 插件（注册表工具 + 上下文注入）。
+
+## 接入你的项目
+
+对 orchestrator 逐个执行（每个项目一条）：
+
+```
+/team/add-project D:\code\work\projectA
+/team/add-project D:\code\work\projectB
+```
+
+它会自动完成：从 `team/templates/` 生成子项目四件套（AGENTS.md / opencode.json / worker agent / 约定 skill）、按需配置 MCP（pin 版本）、git init（若无）、登记 `team/registry.json`、跑隔离探测验收。
+
+> 本 kit 自带的 demo-backend / demo-frontend 是示例项目，接入你自己的项目后可用 `/team/remove-project demo-backend` 清掉（目录默认保留）。
+
+## 日常使用
+
+- 直接对 orchestrator 说需求："后端加 xx 接口，前端调用它"——拆分、派发、中转、汇总全自动
+- 管理命令：`/team/status`（体检）、`/team/manage`（改子项目 skill/MCP）、`/team/new`（新建 team 模式）、`/team/verify`（验收）
+- 切换 team：`/agent team/fullstack`（切回 `/agent orchestrator`）
+
+## 新建 team 模式
+
+```
+/team/new <team名> <项目名...>
+```
+
+生成嵌套 agent（`.opencode/agents/team/<名>.md`）并登记 `teams.<名>`，用 `/agent team/<名>` 切换。
+
+## 本机特有的配置（clone 不携带）
+
+- 模型 API key（建议环境变量）
+- `~/.config/opencode/` 下的个人全局配置（全局 agents/skills/主题等）
+- 各项目自己的代码仓库（正常各自 git clone）
+
+## 升级本 kit
+
+```bash
+cd D:\code\my-team-hub && git pull
+```
+
+OpenCode 会热加载配置变化；若插件逻辑有变，重启一次 `opencode service restart` 即可。
+
+## 版本路线
+
+- **v1（当前）**：Git 模板仓库形态，零 npm 发布成本
+- **v2（可选）**：server 插件发布为 npm 包（`"plugins": ["opencode-team-kit"]`），支持 `opencode plugin update` 统一升级
+- **v3（可选）**：同一 npm 包加 GUI part，OpenCode Desktop 出可视化 Team 面板（API 为 experimental）
