@@ -110,11 +110,20 @@ export default Plugin.define({
 
       // GUI 只触发命令，实际流程（模板生成/registry 登记/隔离验收）由当前会话的 agent 执行
       const [newPath, setNewPath] = createSignal("")
-      const sendCommand = (text: string) => {
+      const [lastAction, setLastAction] = createSignal("")
+      const sendCommand = async (text: string) => {
         const session = props.getSession()
-        if (!session) return
-        void session.server.client.session.prompt({ sessionID: session.id, text })
-        setTimeout(refetchAll, 1500)
+        if (!session) {
+          setLastAction("⚠ 没有可用的当前会话")
+          return
+        }
+        try {
+          await session.server.client.session.prompt({ sessionID: session.id, text })
+          setLastAction(`✓ 已发送到当前会话：${text}`)
+          setTimeout(refetchAll, 1500)
+        } catch (e) {
+          setLastAction(`✗ 发送失败：${e?.message ?? String(e)}`)
+        }
       }
       const addProject = () => {
         const p = newPath().trim()
@@ -142,8 +151,15 @@ export default Plugin.define({
       const createTeam = () => {
         const n = teamName().trim()
         const ps = teamProjects()
-        if (!n || ps.length === 0) return
-        sendCommand(`/team/new ${n} ${ps.join(" ")}`)
+        if (!n) {
+          setLastAction("⚠ 请先填写团队名")
+          return
+        }
+        if (ps.length === 0) {
+          setLastAction("⚠ 请至少勾选一个项目（复选框）")
+          return
+        }
+        void sendCommand(`/team/new ${n} ${ps.join(" ")}`)
         setTeamName("")
         setTeamProjects([])
       }
@@ -302,6 +318,9 @@ export default Plugin.define({
               新建
             </button>
           </div>
+          <Show when={lastAction()}>
+            <div style="opacity:0.85; margin:2px 0 6px">{lastAction()}</div>
+          </Show>
 
           <div style="font-weight:600; margin:10px 0 4px">最近会话</div>
           <Show
