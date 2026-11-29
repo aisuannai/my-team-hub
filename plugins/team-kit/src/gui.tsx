@@ -32,7 +32,7 @@ export default Plugin.define({
       id: "team",
       region: "side",
       list: () => [tab],
-      render: () => <TeamView client={ctx.client} />,
+      render: (props) => <TeamView client={ctx.client} getSession={() => props.session} />,
     })
 
     // 作曲框上方的团队药丸
@@ -69,7 +69,7 @@ export default Plugin.define({
     void origOpen
     void pillRefetch
 
-    function TeamView(props: { client: any }) {
+    function TeamView(props: { client: any; getSession: () => any }) {
       const [reg, refetchReg] = createResource<any>(async () => {
         try {
           return await props.client.rpc(TeamKit).registry({})
@@ -98,6 +98,23 @@ export default Plugin.define({
         pillRefetch()
       }
 
+      // GUI 只触发命令，实际流程（模板生成/registry 登记/隔离验收）由当前会话的 agent 执行
+      const [newPath, setNewPath] = createSignal("")
+      const sendCommand = (text: string) => {
+        const session = props.getSession()
+        if (!session) return
+        void session.server.client.session.prompt({ sessionID: session.id, text })
+        setTimeout(refetchAll, 1500)
+      }
+      const addProject = () => {
+        const p = newPath().trim()
+        if (!p) return
+        sendCommand(`/team/add-project ${p}`)
+        setNewPath("")
+      }
+      const btnStyle =
+        "cursor:pointer; border:1px solid rgba(128,128,128,0.45); background:rgba(128,128,128,0.12); color:inherit; border-radius:6px; padding:2px 10px"
+
       return (
         <div style="padding:12px; font-size:12px; overflow:auto; height:100%">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px">
@@ -114,6 +131,23 @@ export default Plugin.define({
           <Show when={reg()?.error}>
             <div style="color:#e8a; margin-bottom:8px">RPC 错误：{String(reg()?.error)}</div>
           </Show>
+
+          <div style="display:flex; gap:6px; margin-bottom:10px">
+            <input
+              type="text"
+              value={newPath()}
+              onInput={(e) => setNewPath(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") addProject()
+              }}
+              placeholder="新项目目录，如 D:/code/work/api，回车或点接入"
+              style="flex:1; background:rgba(128,128,128,0.12); border:1px solid rgba(128,128,128,0.45); color:inherit; border-radius:6px; padding:4px 8px"
+            />
+            <button type="button" style={btnStyle} onClick={addProject}>
+              接入
+            </button>
+          </div>
+
           <Show when={!reg.loading || reg()}>
             <For each={Object.entries(reg()?.projects ?? {})}>
               {([name, p]: any) => {
@@ -122,7 +156,27 @@ export default Plugin.define({
                   <div
                     style="border:1px solid rgba(128,128,128,0.35); border-radius:8px; padding:8px 10px; margin-bottom:8px"
                   >
-                    <div style="font-weight:600">{name}</div>
+                    <div style="display:flex; justify-content:space-between; align-items:center">
+                      <span style="font-weight:600">{name}</span>
+                      <span style="display:flex; gap:6px">
+                        <button
+                          type="button"
+                          style={btnStyle}
+                          title="跑验收 checklist（隔离探测 + MCP 健康检查）"
+                          onClick={() => sendCommand(`/team/verify ${name}`)}
+                        >
+                          验收
+                        </button>
+                        <button
+                          type="button"
+                          style={btnStyle}
+                          title="从团队移除（清 registry，目录默认保留）"
+                          onClick={() => sendCommand(`/team/remove-project ${name}`)}
+                        >
+                          移除
+                        </button>
+                      </span>
+                    </div>
                     <div style="opacity:0.7; margin:2px 0">{p.directory}</div>
                     <div style="margin:4px 0">{p.description}</div>
                     <Show when={(p.capabilities ?? []).length}>
