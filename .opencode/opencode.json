@@ -9,44 +9,5 @@
     { "action": "shell", "resource": "git push *", "effect": "deny" },
     { "action": "subagent", "resource": "*", "effect": "deny" },
     { "action": "subagent", "resource": "explore", "effect": "allow" }
-  ],
-  "mcp": {
-    "servers": {
-      "browse": {
-        "type": "local",
-        "command": ["echo", "disabled-shadow"],
-        "disabled": true
-      },
-      "chrome-devtools": {
-        "type": "local",
-        "command": ["npx", "-y", "chrome-devtools-mcp@latest"],
-        "disabled": true
-      },
-      "playwright": {
-        "type": "local",
-        "command": ["npx", "-y", "@playwright/mcp"],
-        "disabled": true
-      },
-      "rea": {
-        "type": "local",
-        "command": ["echo", "disabled-shadow"],
-        "disabled": true
-      },
-      "codegraph": {
-        "type": "local",
-        "command": ["codegraph", "serve", "--mcp"],
-        "disabled": true
-      },
-      "docs-langchain": {
-        "type": "remote",
-        "url": "https://docs.langchain.com/mcp",
-        "disabled": true
-      },
-      "reference-langchain": {
-        "type": "remote",
-        "url": "https://reference.langchain.com/mcp",
-        "disabled": true
-      }
-    }
-  }
+  ]
 }
