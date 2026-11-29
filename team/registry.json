@@ -1,14 +1,6 @@
 {
   "$comment": "团队项目注册表 —— 单一事实来源。由 team-registry 插件注入每个主会话上下文；变更请用 team_registry 工具（action: list/add/update/remove），不要手改此文件。",
   "teams": {
-    "default": {
-      "description": "全部项目的默认编排（orchestrator）",
-      "projects": [
-        "demo-backend",
-        "demo-frontend",
-        "pi-study"
-      ]
-    },
     "fullstack": {
       "description": "前后端联调团队",
       "projects": [
@@ -19,7 +11,6 @@
     "learning": {
       "description": "学习小组团队",
       "projects": [
-        "demo-backend",
         "pi-study"
       ]
     }

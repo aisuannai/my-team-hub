@@ -122,8 +122,16 @@ export default Plugin.define({
             if (a.action === "list") {
               return { content: JSON.stringify(reg, null, 2) }
             }
-            if (!name && !(a.team && a.projects)) {
-              return { content: "错误：该 action 需要 name 参数（或提供 team + projects 更新团队）" }
+            if (!name && !a.team) {
+              return { content: "错误：该 action 需要 name 参数（或提供 team 更新/删除团队）" }
+            }
+
+            // 删除团队（不涉及项目本体）
+            if (a.action === "remove" && !name && a.team) {
+              if (!reg.teams[a.team]) return { content: `错误：团队 ${a.team} 不存在` }
+              delete reg.teams[a.team]
+              await writeFile(join(localDir, REGISTRY_REL), JSON.stringify(reg, null, 2) + "\n", "utf8")
+              return { content: `已移除团队 ${a.team}。当前 teams：${Object.keys(reg.teams).join(", ")}` }
             }
 
             if (name && (a.action === "add" || a.action === "update")) {
