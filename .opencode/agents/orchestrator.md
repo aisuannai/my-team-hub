@@ -48,6 +48,8 @@ opencode run "<自包含任务包>" --agent team/<name> --title "<tX-<团队>-�
 
 - shell 工具的 `workdir` 设为**本 hub 目录**（团队头和你在同一目录，它自己负责跨项目派 worker）
 - 任务包必须自包含：目标、约束、验收标准、要求的汇报格式；**长任务包写临时 md 文件用 `--file` 附件派发**
+- **模型**：派 worker 一律走 `bin/team-dispatch <项目> <任务包>`——它按「项目 `.opencode` 配置的 model > `registry.json` 的 `projects.<项目>.model`」解析并显式传 `--model`，两边都没有直接报错；禁止裸 `opencode run`（会落到 CLI 免费默认模型）
+- 团队头（`--agent team/<name>`，workdir 为 hub）暂未纳入 registry 模型管理：派团队头时需显式 `--model`，否则同样会落到免费默认值
 - 查询任务单用同一条命令，标题用 `q-<团队>-关键词`，任务包开头写明："这是只读查询，产出报告即可，不改任何文件"
 - 并行无依赖的派单可同时发出
 

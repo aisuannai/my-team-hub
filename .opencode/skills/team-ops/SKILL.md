@@ -14,8 +14,8 @@ description: 多 agent 团队的操作手册：接入/移除项目、管理子�
 2. **MCP 版本一律 pin 具体版本号**（如 `@playwright/mcp@0.0.86`），`@latest` 会漂移导致连接失败（实测 exit 255）。
 3. **按需安装**：子项目只配置它真正需要的 MCP/skill；不需要的全局件用「同名重声明 + `disabled: true`」在项目级覆盖。**hub 自己的全局裁剪属机器本地事务**：`.opencode/opencode.json` 入库版不含 `mcp` 段；本机如需裁剪全局 MCP，在本地把同名 disabled 条目加回该文件后执行 `git update-index --skip-worktree .opencode/opencode.json`（git 永久无视此文件的本地改动）；之后 `git pull` 若报该文件冲突，先 `--no-skip-worktree` 再 stash/pull/恢复。
 4. **worker.md 必须带权限基线**：deny `git push *`、deny `webfetch`（按需调整），mode: primary，汇报四项格式固定。
-5. **长任务包用文件派发**：任务说明写到临时 md 文件，`opencode run "请完成附件中的任务…" --file <路径>`；内嵌长 prompt 会被 shell 扫描器拒绝（invalid-structure）。
-6. **派发命令固定**：`opencode run "<自包含任务>" --agent worker --title "<tX-项目-关键词>" --archived --auto`，shell 工具的 workdir 设为目标项目目录。
+5. **长任务包用文件派发**：任务说明写到临时 md 文件，交给 `bin/team-dispatch` 的 `<任务文件>` 参数（传 `-` 则从 stdin 读）；内嵌长 prompt 会被 shell 扫描器拒绝（invalid-structure）。
+6. **派发命令固定**：`bin/team-dispatch <项目名> <任务文件> --title "<tX-项目-关键词>"`（后台运行、日志落 `/tmp/opencode/dispatch/`）。它按「项目 `.opencode` 配置的 model > registry 的 `projects.<项目>.model`」解析模型并校验存在性，两边都没有直接报错——**禁止裸 `opencode run`**，不传 `--model` 会静默落到 CLI 免费默认模型（实测一次白跑 30 分钟）。
 7. **确认分级**：子任务 ≥3、删文件、git push、装依赖 → 先用 question 工具征得用户确认；其余直接派发。
 8. **验收探测**：任何配置变更后跑 `opencode mcp list` + 隔离探测（见下），不要凭感觉认为配置生效。
 
