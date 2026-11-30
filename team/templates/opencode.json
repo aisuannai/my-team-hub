@@ -1,5 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "$modelNote": "模型默认在 team/registry.json 的 projects.<项目>.model，由 bin/team-dispatch 读取；只有需要项目级覆盖时才在此加 \"model\": \"provider/model\"（此时以本文件为准）。",
   "permissions": [
     { "action": "skill", "resource": "*", "effect": "deny" },
     { "action": "skill", "resource": "{{OWN_SKILL_ID}}", "effect": "allow" }

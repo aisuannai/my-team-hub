@@ -21,6 +21,25 @@ export const TeamKit = Rpc.define({
       input: emptyObject,
       output: { type: "object" },
     },
+    // 更新项目默认模型（GUI 下拉用）。model 传空串表示清除。
+    updateProject: {
+      input: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          model: { type: "string" },
+        },
+        required: ["name", "model"],
+        additionalProperties: false,
+      },
+      output: { type: "object" },
+    },
+    // 可用模型列表（GUI 下拉数据源，来自 `opencode models`）
+    models: {
+      input: emptyObject,
+      output: { type: "object" },
+    },
+
     // 更新团队成员（GUI 编辑团队用）
     updateTeam: {
       input: {

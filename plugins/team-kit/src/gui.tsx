@@ -1,4 +1,4 @@
-import { For, Show, createResource, createSignal } from "solid-js"
+import { For, Show, createEffect, createResource, createSignal } from "solid-js"
 import { dialog } from "electron"
 import { Schema } from "effect"
 import { ComposerPill, Ipc, MenuItem, Panel, Plugin } from "@opencode/plugin/gui"
@@ -101,8 +101,16 @@ export default Plugin.define({
           return { error: e?.message ? (e.message + " | " + JSON.stringify(e).slice(0, 300)) : JSON.stringify(e) }
         }
       })
+      // 模型候选列表（`opencode models`），供项目卡片下拉使用
+      const [models, refetchModels] = createResource<any>(async () => {
+        try {
+          return await props.client.rpc(TeamKit).models({})
+        } catch (e) {
+          return { models: [], error: String(e?.message ?? e) }
+        }
+      })
       const refetchAll = () => {
-        void Promise.all([refetchReg(), refetchStatus(), refetchSessions(), pillRefetch()]).then(
+        void Promise.all([refetchReg(), refetchStatus(), refetchSessions(), refetchModels(), pillRefetch()]).then(
           () => setFetchedAt(new Date().toLocaleTimeString()),
         )
       }
@@ -195,6 +203,16 @@ export default Plugin.define({
         setEditingTeam("")
         setTimeout(refetchAll, 300)
       }
+      // 项目模型：下拉即改 registry（项目自己的 .opencode 配置若另有 model 仍然优先）
+      const setProjectModel = async (name: string, model: string) => {
+        try {
+          await props.client.rpc(TeamKit).updateProject({ name, model })
+          setLastAction(model ? `✓ ${name} 默认模型 → ${model}` : `✓ 已清除 ${name} 的默认模型`)
+        } catch (e) {
+          setLastAction(`✗ 保存模型失败：${e?.message ?? String(e)}`)
+        }
+        setTimeout(refetchAll, 300)
+      }
 
       return (
         <div style="padding:12px; font-size:12px; overflow:auto; height:100%">
@@ -264,6 +282,51 @@ export default Plugin.define({
                     </div>
                     <div style="opacity:0.7; margin:2px 0">{p.directory}</div>
                     <div style="margin:4px 0">{p.description}</div>
+                    <div style="display:flex; gap:6px; align-items:center; margin:6px 0; flex-wrap:wrap">
+                      <span style="opacity:0.75">模型</span>
+                      <select
+                        ref={(el) => {
+                          createEffect(() => {
+                            const v = st()?.projectModel ?? st()?.model ?? ""
+                            if (el.value !== v) el.value = v
+                          })
+                        }}
+                        onChange={(e) => {
+                          void setProjectModel(name, e.currentTarget.value)
+                        }}
+                        style="max-width:340px; background:var(--v2-background-bg-layer-02, rgba(128,128,128,0.12)); color:var(--v2-text-text-base, inherit); border:1px solid var(--v2-border-border-base, rgba(128,128,128,0.45)); border-radius:6px; padding:2px 6px"
+                      >
+                        <option
+                          value=""
+                          style="background:var(--v2-background-bg-layer-02, #2b2b2b); color:var(--v2-text-text-muted, #999)"
+                        >
+                          （未配置）
+                        </option>
+                        <For
+                          each={(() => {
+                            const list: string[] = models()?.models ?? []
+                            const cur = st()?.projectModel ?? st()?.model ?? ""
+                            return cur && !list.includes(cur) ? [cur, ...list] : list
+                          })()}
+                        >
+                          {(m) => (
+                            <option
+                              value={m}
+                              style="background:var(--v2-background-bg-layer-02, #2b2b2b); color:var(--v2-text-text-base, #ddd)"
+                            >
+                              {m}
+                            </option>
+                          )}
+                        </For>
+                      </select>
+                      <span style="opacity:0.55">
+                        {st()?.projectModel
+                          ? "项目配置优先"
+                          : st()?.model
+                            ? "来自注册表"
+                            : "未配置，派发会报错"}
+                      </span>
+                    </div>
                     <Show when={(p.capabilities ?? []).length}>
                       <div style="display:flex; flex-wrap:wrap; gap:4px; margin:4px 0">
                         <For each={p.capabilities ?? []}>

@@ -17,6 +17,8 @@ interface RegistryProject {
   description: string
   workerAgent?: string
   capabilities?: string[]
+  /** 项目默认模型（provider/model）。项目自己的 .opencode/opencode.json 里显式配置的 model 优先。 */
+  model?: string
   notes?: string
 }
 interface Registry {
@@ -85,16 +87,21 @@ export default Plugin.define({
         editor.add({
           name: "registry",
           description:
-            "读写团队项目注册表 team/registry.json。action=list|add|update|remove；add/update 需要 name，add 还需要 directory 与 description。",
+            "读写团队项目注册表 team/registry.json。action=list|add|update|remove|model；add/update 需要 name，add 还需要 directory 与 description；model 需要 name 与 model（传空串清除）。",
           options: { namespace: "team", codemode: true },
           input: {
             type: "object",
             properties: {
-              action: { type: "string", enum: ["list", "add", "update", "remove"] },
+              action: { type: "string", enum: ["list", "add", "update", "remove", "model"] },
               name: { type: "string", description: "项目或 team 的键名" },
               directory: { type: "string", description: "add/update 项目时：项目目录（用 / 分隔）" },
               description: { type: "string", description: "add/update 项目时：能力简介卡" },
               workerAgent: { type: "string", description: "add/update 项目时：worker agent ID" },
+              model: {
+                type: "string",
+                description:
+                  "项目默认模型（provider/model，如 opencode-go/deepseek-v4.1-flash）。项目 .opencode/opencode.json 里显式配置的 model 优先；传空串表示清除。",
+              },
               capabilities: {
                 type: "array",
                 items: { type: "string" },
@@ -126,6 +133,24 @@ export default Plugin.define({
               return { content: "错误：该 action 需要 name 参数（或提供 team 更新/删除团队）" }
             }
 
+            // 单独设置/清除项目默认模型：只动 model 字段，避免 update 的必填校验与字段覆盖
+            if (a.action === "model") {
+              const proj = reg.projects[name!]
+              if (!proj) return { content: `错误：项目 ${name} 不存在` }
+              if (a.model === undefined) {
+                return { content: "错误：action=model 需要 model 参数（传空串表示清除）" }
+              }
+              const m = String(a.model).trim()
+              if (m) proj.model = m
+              else delete proj.model
+              await writeFile(join(localDir, REGISTRY_REL), JSON.stringify(reg, null, 2) + "\n", "utf8")
+              return {
+                content: m
+                  ? `已将项目 ${name} 的默认模型设为 ${m}。\n注意：若该项目 .opencode/opencode.json 里另有 model，以项目配置为准。`
+                  : `已清除项目 ${name} 的默认模型。`,
+              }
+            }
+
             // 删除团队（不涉及项目本体）
             if (a.action === "remove" && !name && a.team) {
               if (!reg.teams[a.team]) return { content: `错误：团队 ${a.team} 不存在` }
@@ -149,6 +174,11 @@ export default Plugin.define({
                 workerAgent: a.workerAgent ?? existing?.workerAgent ?? "worker",
                 capabilities: a.capabilities ?? existing?.capabilities ?? [],
                 notes: a.notes ?? existing?.notes,
+              }
+              if (a.model !== undefined) {
+                const m = String(a.model).trim()
+                if (m) reg.projects[name].model = m
+                else delete reg.projects[name].model
               }
             } else if (name && a.action === "remove") {
               if (!reg.projects[name]) return { content: `错误：项目 ${name} 不存在` }
@@ -193,10 +223,12 @@ export default Plugin.define({
             Object.entries(r.value.projects).map(async ([name, p]) => {
               let mcp: { name: string; disabled: boolean }[] = []
               let skills: string[] = []
+              let projectModel: string | null = null
               try {
                 const cfg = JSON.parse(
                   await readFile(join(p.directory, ".opencode", "opencode.json"), "utf8"),
                 )
+                if (typeof cfg?.model === "string" && cfg.model.trim()) projectModel = cfg.model.trim()
                 const servers = cfg?.mcp?.servers ?? {}
                 mcp = Object.entries(servers).map(([n, s]: any) => ({
                   name: n,
@@ -216,6 +248,10 @@ export default Plugin.define({
                 capabilities: p.capabilities ?? [],
                 mcp,
                 skills,
+                model: p.model ?? null,
+                projectModel,
+                // 生效模型：项目配置优先，其次注册表；两者都没有则为 null（派发会直接报错）
+                effectiveModel: projectModel ?? p.model ?? null,
               }
             }),
           )
@@ -237,6 +273,47 @@ export default Plugin.define({
             return { sessions } as any
           } catch {
             return { sessions: [] } as any
+          }
+        },
+        updateProject: async (input: any) => {
+          const r = await readRegistry(hubDir!)
+          if (!r.ok) return { error: r.error } as any
+          const reg = r.value
+          const p = reg.projects[input.name as string]
+          if (!p) return { error: `项目 ${input.name} 不存在` } as any
+          const m = String(input.model ?? "").trim()
+          if (m) p.model = m
+          else delete p.model
+          await writeFile(join(hubDir!, REGISTRY_REL), JSON.stringify(reg, null, 2) + "\n", "utf8")
+          return { ok: true, model: m || null } as any
+        },
+        models: async () => {
+          try {
+            const { execFile } = await import("node:child_process")
+            const { homedir } = await import("node:os")
+            // 服务进程的 PATH 不一定包含 opencode，依次尝试显式路径
+            const bins = [process.env.OPENCODE_BIN || "opencode", join(homedir(), ".opencode", "bin", "opencode")]
+            let lastErr: any = null
+            for (const bin of bins) {
+              try {
+                const out = await new Promise<string>((resolve, reject) => {
+                  execFile(bin, ["models"], { timeout: 20000 }, (err, stdout) =>
+                    err ? reject(err) : resolve(String(stdout)),
+                  )
+                })
+                const models = out
+                  .split("\n")
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                return { models } as any
+              } catch (e: any) {
+                lastErr = e
+                if (e?.code !== "ENOENT") break
+              }
+            }
+            return { models: [], error: String(lastErr) } as any
+          } catch (e) {
+            return { models: [], error: String(e) } as any
           }
         },
         updateTeam: async (input: any) => {

@@ -26,7 +26,9 @@ description: 多 agent 团队的操作手册：接入/移除项目、管理子�
 1. 确认目标目录存在且在 manager 之外（铁律 1）
 2. 从 `team/templates/` 生成四件套：`AGENTS.md`、`.opencode/opencode.json`、`.opencode/agents/worker.md`、`.opencode/skills/<约定>/SKILL.md`，占位符按项目实际填写；MCP 只配需要的，pin 版本（铁律 3/2）
 3. 项目没有 git 仓库则 `git init`
-4. 用 `team_registry` 工具登记（action=add，capabilities 写清可承接的任务类型）
+4. 用 `team_registry` 工具登记（action=add，capabilities 写清可承接的任务类型），并设项目默认模型（action=model；先用 `opencode models` 校验模型存在）
+   - 模型写在 registry，不写进项目 `.opencode/opencode.json`；只有项目需要独立覆盖时才由项目自己加 `model` 字段
+   - 使用的是 `team/templates/opencode.json` 里的 `$modelNote` 说明，不是模板里的功能字段
 5. 验收：该项目目录跑 `opencode mcp list` 确认连接状态；跑隔离探测：
    `opencode run --agent worker "不要修改任何文件。只汇报：1) 可用 MCP server 及工具名 2) 可加载 skill 列表 3) 一句话角色自述 4) AGENTS.md 第一行" --auto`
    核对：只出现本项目配置的东西；负向判据（别的项目的件）不出现
@@ -43,6 +45,14 @@ description: 多 agent 团队的操作手册：接入/移除项目、管理子�
 2. 按「按需安装」增删：新增 MCP 必须 pin 版本；新增 skill 落 `.opencode/skills/<id>/SKILL.md` 并更新项目 permissions 的 allow
 3. 改完必跑 `opencode mcp list`（该项目目录）验证，再按需跑隔离探测
 4. 同步更新 registry 该项目的 notes 字段（用 team_registry 工具）
+
+### 设置项目模型（/team/model）
+
+1. `team_registry`（action=list）确认项目存在，读出当前 `model`
+2. 校验模型可用：`opencode models | grep -Fxq "<provider/model>"`；不存在就停下并列出相近项
+3. `team_registry`（action=model，name=<项目>，model=<provider/model>）写入；`--clear` 传空串清除
+4. 若该项目 `.opencode/opencode.json` 已显式配置 `model`：提示「项目配置优先，注册表值不生效」
+5. 铁律：**不改子项目 `.opencode` 里的 model**；注册表只提供默认值，**不设全局默认**（两边都没有时派发直接报错）
 
 ### 新建 team 模式（/team/new）
 
