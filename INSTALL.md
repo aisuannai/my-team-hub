@@ -82,8 +82,12 @@ OpenCode 会热加载配置变化；若插件逻辑有变，重启一次 `openco
 
   ```jsonc
   "plugins": [
-    { "package": "<本仓库绝对路径>/.opencode/plugins/team-kit" }
+    {
+      "package": "<本仓库绝对路径>/plugins/team-kit",
+      "options": { "hub": "<本仓库绝对路径>" }
+    }
   ]
   ```
 
-  然后重启 OpenCode Desktop 打开本 hub 项目：侧边栏 **+** 菜单 → "Team 面板"（项目卡片、各项目 MCP/skill 状态、最近派发会话），输入框上方有 "Team · N 项目" 药丸。插件内置 hub 守卫：只在存在 `team/registry.json` 的目录激活，全局加载不会污染其他项目。首次构建 GUI bundle：`cd .opencode/plugins/team-kit && npm install && npx vite build`（本仓库已含构建产物 dist/，克隆即用）。
+  然后重启 OpenCode Desktop 打开本 hub 项目：侧边栏 **+** 菜单 → "Team 面板"（项目卡片、各项目 MCP/skill 状态、最近派发会话），输入框上方有 "Team · N 项目" 药丸。插件内置 hub 守卫：只在存在 `team/registry.json` 的目录激活，全局加载不会污染其他项目；`options.hub` 让 Team 面板的 RPC 在其他项目窗口里也能读到 hub 注册表（不配则该窗口面板 RPC 400、显示空白）。首次构建 GUI bundle：`cd plugins/team-kit && npm install && npx vite build`（本仓库已含构建产物 dist/，克隆即用）。
+
