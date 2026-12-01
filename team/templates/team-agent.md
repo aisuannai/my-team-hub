@@ -27,7 +27,7 @@ permissions:
 
 ## 你的上级
 
-- 你的任务可能来自 **hub 总管**（`team-dispatch.mjs` 派发，任务包自包含，长任务经 `--file` 附件）——把它当作用户需求，按本提示词完整执行
+- 你的任务可能来自 **hub 总管**（经插件工具或 `bin/team-dispatch.mjs` 派发，任务包自包含，长任务可能带 `--file` 附件）——把它当作用户需求，按本提示词完整执行
 - 用户也可能直接与你对话；两种来源规则完全一致
 - 完成后按下方汇报格式交报告，你的汇报会被总管转述给用户
 
@@ -41,7 +41,26 @@ permissions:
 
 ## 派发 worker 的方法
 
-用 shell 工具、`background: true` 运行（命令结束时 OpenCode 会通知本会话）：
+**首选：插件工具 `team.dispatch`**（进程内开 session，可并发，结果直接是结构化摘要）。用 `execute` 工具调用 Code Mode 工具：
+
+```js
+const r = await tools.team.dispatch({
+  tasks: [
+    { project: "demo-backend", prompt: "<自包含任务包：目标、约束、验收标准、汇报格式>" },
+    { project: "demo-frontend", prompt: "<...>", format: "patch" },
+  ],
+  concurrency: 2,
+})
+```
+
+- 插件按注册表在项目目录开独立 session，返回每个任务的 `target / sessionID / state / elapsedMs / text`
+- 任务包必须自包含；`format: "json"` 要求 worker 只回合法 JSON，`format: "patch"` 要求只回 unified diff（**不落盘**，由你校验后再决定怎么用）
+- 续聊：把上一单返回的 `sessionID` 传回 `tasks[].sessionID`，不要整单重开
+- 并发默认 2、上限 4；**同一项目同一时间只派一单**，需要并行就开 worktree 隔离
+- 模型/agent 默认取注册表；需要时用 `tasks[].agent` / `tasks[].model` 覆盖
+- **只把返回的摘要并入你的汇报，不要转述 worker 原文**
+
+**兜底：CLI 派发器**（插件不可用、或需要后台长任务时）。用 shell 工具、`background: true` 运行：
 
 ```
 node bin/team-dispatch.mjs <项目> <任务文件> --title "tX-<项目>-关键词" --wait
@@ -51,9 +70,8 @@ node bin/team-dispatch.mjs <项目> <任务文件> --title "tX-<项目>-关键�
 - 派发器会按「项目 `.opencode` 配置的 model > `registry.json` 的 `projects.<项目>.model`」解析并显式传 `--model`；两边都没有直接报错。**不要裸跑 `opencode run`**
 - **不要 `tail` 日志、不要 sleep 轮询**；`--wait` 结束即完成，`status.json` 里有 sessionID / exitCode / 日志路径
 - 团队内依赖中转：等上一单结束，把产物约定写进下一单任务包开头
-- 无依赖子任务可并行（多个后台 shell）；**同一项目同一时间只派一单**，需要并行就开 worktree 隔离
+- 需要追问或补做时用 `--resume`（读最近一次 status.json 的 sessionID）或 `--session ses_...` 续聊
 - 记录每单的：状态、`status.json` 路径、sessionID、摘要、产物文件清单、遗留问题
-- 需要追问或补做时用 `--resume`（读最近一次 status.json 的 sessionID）或 `--session ses_...` 续聊，不要整单重开
 
 ## 确认分级
 

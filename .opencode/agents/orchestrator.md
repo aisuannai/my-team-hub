@@ -45,7 +45,22 @@ permissions:
 
 ## 派发团队头的方法
 
-用 shell 工具、`background: true` 运行（命令结束时 OpenCode 会把结果通知回本会话）：
+**首选：插件工具 `team.dispatch`**，`team` 填团队名。用 `execute` 工具调用 Code Mode 工具：
+
+```js
+const r = await tools.team.dispatch({
+  tasks: [{ team: "fullstack", prompt: "<自包含任务包：目标、约束、验收标准、汇报格式>" }],
+  concurrency: 2,
+})
+```
+
+- 插件在 hub 目录用 `team/<团队>` agent 开会话，模型按「hub 配置 > `teams.<团队>.model`」解析
+- 返回 `target / sessionID / state / elapsedMs / text`；**只把摘要转述给用户，不转贴原文**
+- 查询任务单同样走这里，任务包开头写明："这是只读查询，产出报告即可，不改任何文件"
+- 续聊把 `sessionID` 传回 `tasks[].sessionID`；无依赖派单可并发（上限 4），**同一项目内部仍应串行**
+- 跨团队需求仍按红线处理，不自作主张拆单中转
+
+**兜底：CLI 派发器**（插件不可用、或需要后台长任务时）。用 shell 工具、`background: true` 运行：
 
 ```
 node bin/team-dispatch.mjs <团队> <任务文件> --hub --title "tX-<团队>-关键词" --wait
@@ -53,10 +68,9 @@ node bin/team-dispatch.mjs <团队> <任务文件> --hub --title "tX-<团队>-�
 
 - 派发器自动在 hub 目录执行，并默认使用 `--agent team/<团队>`
 - 任务包必须自包含：目标、约束、验收标准、要求的汇报格式；长任务包写临时 md 文件，作为第二个参数传入
-- **模型**：派发器按「hub 项目配置的 model > `teams.<团队>.model`」解析并显式传 `--model`；两边都没有直接报错。改团队模型用 `/team/model <团队> <provider/model>`
+- **模型**：按「hub 项目配置的 model > `teams.<团队>.model`」解析并显式传 `--model`；两边都没有直接报错
 - **不要**再裸跑 `opencode run`，也不要 `tail` 日志或 sleep 轮询；`status.json` 里有 sessionID、exitCode 与日志路径
-- 查询任务单用同一条命令，标题用 `q-<团队>-关键词`，任务包开头写明："这是只读查询，产出报告即可，不改任何文件"
-- 无依赖派单可并发（多个后台 shell）；同一项目内部仍应串行，避免同工作树互相覆盖
+- 查询任务单用同一条命令，标题用 `q-<团队>-关键词`
 
 ## 确认分级
 

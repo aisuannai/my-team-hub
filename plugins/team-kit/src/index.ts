@@ -7,7 +7,7 @@
 //   "plugins": [{ "package": "<kit绝对路径>/plugins/team-kit", "options": { "hub": "<kit绝对路径>" } }]
 import { Plugin } from "@opencode/plugin"
 import { TeamKit } from "./rpc.js"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { readFile, readdir, rename, unlink, writeFile } from "node:fs/promises"
 
 const REGISTRY_REL = join("team", "registry.json")
@@ -64,6 +64,45 @@ async function writeRegistry(dir: string, value: Registry): Promise<void> {
       await unlink(tmp)
     } catch {}
   }
+}
+
+function parseModelRef(value?: string | null) {
+  if (!value) return undefined
+  const [base, variant] = String(value).split("#")
+  const slash = base.indexOf("/")
+  if (slash <= 0 || slash === base.length - 1) return undefined
+  return {
+    providerID: base.slice(0, slash),
+    id: base.slice(slash + 1),
+    ...(variant && variant !== "default" ? { variant } : {}),
+  }
+}
+
+function finalAssistantText(messages: any[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m?.type === "assistant") {
+      return (m.content ?? [])
+        .filter((p: any) => p?.type === "text")
+        .map((p: any) => p.text)
+        .join("\n")
+    }
+  }
+  return ""
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length)
+  let next = 0
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    while (true) {
+      const i = next++
+      if (i >= items.length) return
+      out[i] = await fn(items[i], i)
+    }
+  })
+  await Promise.all(workers)
+  return out
 }
 
 export default Plugin.define({
@@ -138,7 +177,7 @@ export default Plugin.define({
           execute: async (rawInput: any) => {
             const a = rawInput as Record<string, any>
             const read = await readRegistry(localDir)
-            if (!read.ok) return { content: `读取注册表失败：${read.error}` }
+            if (!read.ok) return { content: `读取注册表失败：${(read as any).error}` }
             const reg = read.value
             const name = a.name as string | undefined
 
@@ -232,6 +271,141 @@ export default Plugin.define({
 
             await writeRegistry(localDir, reg)
             return { content: `已更新。当前注册表：\n${JSON.stringify(reg, null, 2)}` }
+          },
+        })
+
+        editor.add({
+          name: "dispatch",
+          description:
+            "进程内并发派发：按注册表给每个项目开独立 session（location.directory），并发执行只读/写任务，返回每个 session 的 sessionID、状态、耗时和最终文本。默认并发 2，上限 4。",
+          options: { namespace: "team", codemode: true },
+          input: {
+            type: "object",
+            properties: {
+              tasks: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    project: { type: "string", description: "registry.projects 的键名（与 team 二选一）" },
+                    team: { type: "string", description: "registry.teams 的键名，派给团队头（与 project 二选一）" },
+                    prompt: { type: "string", description: "完整、自包含的任务描述" },
+                    agent: { type: "string", description: "覆盖 agent，默认取项目 workerAgent" },
+                    model: { type: "string", description: "覆盖模型 provider/model#variant" },
+                    sessionID: { type: "string", description: "已有会话 ID；提供时在该会话续聊，不再新建" },
+                    format: { type: "string", enum: ["text", "json", "patch"], description: "交接格式；json/patch 会追加输出约束" },
+                  },
+                  required: ["prompt"],
+                  additionalProperties: false,
+                },
+                description: "要并发派发的项目任务",
+              },
+              concurrency: { type: "number", description: "并发数，默认 2，最大 4" },
+            },
+            required: ["tasks"],
+            additionalProperties: false,
+          },
+          execute: async (rawInput: any) => {
+            const a = rawInput as Record<string, any>
+            const read = await readRegistry(localDir)
+            if (!read.ok) return { content: `读取注册表失败：${(read as any).error}` }
+            const reg = read.value
+            const tasks: any[] = Array.isArray(a.tasks) ? a.tasks : []
+            if (!tasks.length) return { content: "错误：tasks 不能为空" }
+            const concurrency = Math.max(1, Math.min(4, Number(a.concurrency) || 2))
+            const startedAll = Date.now()
+
+            const results = await mapLimit(tasks, concurrency, async (task: any) => {
+              const started = Date.now()
+              const teamName = String(task.team || "")
+              const projectName = String(task.project || "")
+              const target = teamName || projectName
+              let directory = ""
+              let agent = ""
+              let model: string | null = null
+              if (teamName) {
+                const team = reg.teams?.[teamName]
+                if (!team) {
+                  return { target, kind: "team", state: "failed", elapsedMs: 0, error: `团队 ${teamName} 未登记` }
+                }
+                directory = localDir
+                agent = String(task.agent || `team/${teamName}`)
+                model = task.model || team.model || null
+              } else if (projectName) {
+                const project = reg.projects[projectName]
+                if (!project) {
+                  return { target, kind: "project", state: "failed", elapsedMs: 0, error: `项目 ${projectName} 未登记` }
+                }
+                directory = /^[A-Za-z]:[\\/]/.test(project.directory)
+                  ? project.directory
+                  : resolve(localDir, project.directory)
+                agent = String(task.agent || project.workerAgent || "worker")
+                model = task.model || project.model || null
+              } else {
+                return { target: "", kind: "unknown", state: "failed", elapsedMs: 0, error: "每个 task 需要 project 或 team" }
+              }
+              const modelRef = parseModelRef(model || undefined)
+              let prompt = String(task.prompt || "")
+              if (task.format === "json") {
+                prompt += "\n\n只输出一个合法 JSON 对象，不要 Markdown 代码围栏，不要解释。"
+              } else if (task.format === "patch") {
+                prompt += "\n\n只输出 unified diff（从 ---/+++ 或 diff --git 开始），不要 Markdown 代码围栏，不要修改文件。"
+              }
+              try {
+                let sessionID = String(task.sessionID || "")
+                if (!sessionID) {
+                  const created = await ctx.session.create({
+                    title: `team-${target}-${Date.now()}`,
+                    location: { directory },
+                    agent,
+                    ...(modelRef ? { model: modelRef } : {}),
+                  })
+                  sessionID = created.id
+                }
+                await ctx.session.prompt({ sessionID, text: prompt })
+                await ctx.session.wait({ sessionID })
+                const messages = await ctx.session.context({ sessionID })
+                const idle = [...messages].reverse().find((m: any) => m?.type === "idle")
+                let text = finalAssistantText(messages as any[])
+                if (task.format === "json") {
+                  try {
+                    text = JSON.stringify(JSON.parse(text))
+                  } catch {
+                    // 让调用方看到原始文本，不静默吞错
+                  }
+                }
+                return {
+                  target,
+                  kind: teamName ? "team" : "project",
+                  sessionID,
+                  agent,
+                  model,
+                  resumed: Boolean(task.sessionID),
+                  format: task.format || "text",
+                  state: (idle as any)?.outcome ?? "unknown",
+                  elapsedMs: Date.now() - started,
+                  text,
+                }
+              } catch (e) {
+                return {
+                  target,
+                  kind: teamName ? "team" : "project",
+                  agent,
+                  model,
+                  state: "failed",
+                  elapsedMs: Date.now() - started,
+                  error: String(e),
+                }
+              }
+            })
+
+            return {
+              content: JSON.stringify(
+                { totalMs: Date.now() - startedAll, concurrency, results },
+                null,
+                2,
+              ),
+            }
           },
         })
       })
@@ -338,7 +512,7 @@ export default Plugin.define({
         },
         updateProject: async (input: any) => {
           const r = await readRegistry(hubDir!)
-          if (!r.ok) return { error: r.error } as any
+          if (!r.ok) return { error: (r as any).error } as any
           const reg = r.value
           const p = reg.projects[input.name as string]
           if (!p) return { error: `项目 ${input.name} 不存在` } as any
@@ -379,7 +553,7 @@ export default Plugin.define({
         },
         updateTeam: async (input: any) => {
           const r = await readRegistry(hubDir!)
-          if (!r.ok) return { error: r.error } as any
+          if (!r.ok) return { error: (r as any).error } as any
           const reg = r.value
           const t = input.team as string
           const prev = reg.teams[t]
