@@ -7,7 +7,7 @@
 
 ```
 D:\code\code\muilt_agent_manager     主项目：orchestrator（唯一入口，你只开这一个窗口）
-     │  shell + opencode run（workdir 指向子项目）
+     │  team.dispatch 插件（跨目录 session，插件优先）/ shell + opencode run（CLI 兜底）
      ├──> D:\code\code\demo-backend    后端：worker agent + sequential-thinking MCP + api-conventions skill
      └──> D:\code\code\demo-frontend   前端：worker agent + playwright MCP + ui-conventions skill
 ```
@@ -104,7 +104,7 @@ D:\code\code\muilt_agent_manager     主项目：orchestrator（唯一入口，�
 - 步骤：在 `D:\code\code\muilt_agent_manager` 打开 `opencode`，对 orchestrator 说：
   > 给后端加一个 GET /health 健康检查端点，返回 {"status":"ok"}
 - 预期：
-  - orchestrator **不自己写代码**，而是派发 `opencode run`（会话标题带 tX-backend 字样）
+  - orchestrator **不自己写代码**，而是通过 `team.dispatch`（插件不可用时 CLI 兜底）派发（会话标题带 `team-<项目>-` 字样）
   - demo-backend 的 `server.js` 出现 `/health` 路由（遵循 api-conventions skill 的错误响应约定）
   - orchestrator 汇总为：状态 / 产物文件清单 / 验证方法 / 遗留问题，四项齐全
   - 可复跑 `node -e "fetch('http://localhost:3000/health').then(r=>r.json()).then(console.log)"`（需先 `npm start`）验证
@@ -167,6 +167,45 @@ D:\code\code\muilt_agent_manager     主项目：orchestrator（唯一入口，�
   - ✅ 通过（2026-11-20，用户实测 + API 复核）。历史派发会话（t1/t2/e2e 等）均带 `archived` 时间戳；每个会话携带自己的 `projectID` 与 `location.directory`，分属三个项目
   - 用户的大任务联调（"手下人数询问"会话）：2 个 worker 并行开工（<3 子任务未触发确认，分级正确），完成后自动收到通知并汇总、主会话亲自做联调验证（/api/system + CORS）——整条链路符合设计
   - 注意点：`GET /api/session` 返回的是**服务级全局列表**（三个目录查询结果相同），会话靠自身 location 字段区分归属——这是 API 设计如此，不影响隔离；TUI 会话列表按当前项目过滤
+
+---
+
+## 第 4 组：路线 A 插件派发（2026-12-02）
+
+### T11. 三项目并发只读 `[A]`
+
+- 步骤：hub 里调 `tools.team.dispatch({ tasks: [demo-backend, demo-frontend, pi-study], concurrency: 3 })`，各回一句 OK。
+- 预期：三条 `state=succeeded`，`queuedMs≈0`。
+- 实测记录：
+  - ✅ 通过。5.1s / 5.8s / 6.9s 并发完成，文本 `backend-OK` / `frontend-OK` / `pi-OK`
+
+### T12. 同项目防撞 `[A]`
+
+- 步骤：同一次调用派两个 demo-backend 任务，`concurrency: 2`。
+- 预期：第二个自动排队，`queuedMs` 约等于第一个的 `elapsedMs`，不出现同工作树并行。
+- 实测记录：
+  - ✅ 通过。第一个 `elapsedMs=5352`；第二个 `queuedMs=5352`、`elapsedMs=7534` → 严格串行
+
+### T13. 超时中断 `[A]`
+
+- 步骤：demo-frontend 任务设 `timeoutMs: 1200`。
+- 预期：`state=timeout`、`timedOut=true`、`interrupted=true`。
+- 实测记录：
+  - ✅ 通过。1270ms 返回 timeout，`interrupted=true`；因模型尚未输出，`text` 为空（符合预期）
+
+### T14. 超长结果落盘 `[A]`
+
+- 步骤：demo-backend 生成约 4.8KB 文本。
+- 预期：`truncated=true`、`outputPath` 指向 `team/dispatch-out/`、`text` 只保留 200 字摘要。
+- 实测记录：
+  - ✅ 通过。`textBytes=4837`，落盘文件 4837 字节，回执 `text` 截断为 200 字
+
+### T15. 续聊 `[A]`
+
+- 步骤：复用 T11 的 pi-study sessionID，追问上一轮原文。
+- 预期：`resumed=true`，正确复述 `pi-OK`。
+- 实测记录：
+  - ✅ 通过。1.8s 返回 `pi-OK`
 
 ---
 

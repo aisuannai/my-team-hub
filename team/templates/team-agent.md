@@ -56,7 +56,7 @@ const r = await tools.team.dispatch({
 - 插件按注册表在项目目录开独立 session，返回每个任务的 `target / sessionID / state / elapsedMs / text`
 - 任务包必须自包含；`format: "json"` 要求 worker 只回合法 JSON，`format: "patch"` 要求只回 unified diff（**不落盘**，由你校验后再决定怎么用）
 - 续聊：把上一单返回的 `sessionID` 传回 `tasks[].sessionID`，不要整单重开
-- 并发默认 2、上限 4；**同一项目同一时间只派一单**，需要并行就开 worktree 隔离
+- 并发默认 2、上限 8；**同项目任务会自动排队**（插件级互斥），需要并行就开 worktree 隔离
 - 模型/agent 默认取注册表；需要时用 `tasks[].agent` / `tasks[].model` 覆盖
 - **只把返回的摘要并入你的汇报，不要转述 worker 原文**
 

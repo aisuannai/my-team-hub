@@ -14,8 +14,8 @@ description: 多 agent 团队的操作手册：接入/移除项目、管理子�
 2. **MCP 版本一律 pin 具体版本号**（如 `@playwright/mcp@0.0.86`），`@latest` 会漂移导致连接失败（实测 exit 255）。
 3. **按需安装**：子项目只配置它真正需要的 MCP/skill；不需要的全局件用「同名重声明 + `disabled: true`」在项目级覆盖。**hub 自己的全局裁剪属机器本地事务**：`.opencode/opencode.json` 入库版不含 `mcp` 段；本机如需裁剪全局 MCP，在本地把同名 disabled 条目加回该文件后执行 `git update-index --skip-worktree .opencode/opencode.json`（git 永久无视此文件的本地改动）；之后 `git pull` 若报该文件冲突，先 `--no-skip-worktree` 再 stash/pull/恢复。
 4. **worker.md 必须带权限基线**：deny `git push *`、deny `webfetch`（按需调整），mode: primary，汇报四项格式固定。
-5. **长任务包用文件派发**：任务说明写到临时 md 文件，交给 `node bin/team-dispatch.mjs` 的 `<任务文件>` 参数（传 `-` 则从 stdin 读）；内嵌长 prompt 会被 shell 扫描器拒绝（invalid-structure）。
-6. **派发命令固定**：`node bin/team-dispatch.mjs <项目名|团队名> <任务文件> --title "<tX-项目-关键词>"`；派团队头再加 `--hub`。Windows/macOS/Linux 通用（Node ≥20），不再依赖 bash/setsid/python3；日志与 `status.json` 落系统临时目录 `.../opencode/dispatch/`。它按「项目 `.opencode` 配置 > registry」解析并显式传 `--model`，团队头取 `teams.<团队>.model`；两处都没有直接报错——**禁止裸 `opencode run`**，不传 `--model` 会静默落到 CLI 免费默认模型（实测一次白跑 30 分钟）。
+5. **派发优先走插件工具 `team.dispatch`**：在 `execute` 里调用 `tools.team.dispatch({ tasks, concurrency })`。同一项目/团队的任务自动排队（防同工作树冲突）；支持单任务 `timeoutMs`（超时中断并标记 `timeout`）、`sessionID` 续聊、`format: text|json|patch`；结果超 4KB 自动落盘到 `team/dispatch-out/`，回执只带路径 + 200 字摘要。需要长任务包或插件不可用时才写临时 md 文件走 CLI 兜底。
+6. **CLI 兜底命令**：`node bin/team-dispatch.mjs <项目名|团队名> <任务文件> --title "<tX-项目-关键词>" --wait`；派团队头再加 `--hub`。Windows/macOS/Linux 通用（Node ≥20），不再依赖 bash/setsid/python3；日志与 `status.json` 落系统临时目录 `.../opencode/dispatch/`。它按「项目 `.opencode` 配置 > registry」解析并显式传 `--model`，团队头取 `teams.<团队>.model`；两处都没有直接报错——**禁止裸 `opencode run`**，不传 `--model` 会静默落到 CLI 免费默认模型（实测一次白跑 30 分钟）。并发默认 2、上限 8；上限常量在 `plugins/team-kit/src/index.ts` 的 `DISPATCH_MAX_CONCURRENCY`。
 7. **确认分级**：子任务 ≥3、删文件、git push、装依赖 → 先用 question 工具征得用户确认；其余直接派发。
 8. **验收探测**：任何配置变更后跑 `opencode mcp list` + 隔离探测（见下），不要凭感觉认为配置生效。
 

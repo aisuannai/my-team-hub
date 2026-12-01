@@ -4,4 +4,5 @@ shell/
 
 # 本机实例数据（每台电脑各自生成，不随仓库走）
 team/registry.json
+team/dispatch-out/
 .opencode/agents/team/*.md

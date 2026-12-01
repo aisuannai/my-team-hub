@@ -57,7 +57,7 @@ const r = await tools.team.dispatch({
 - 插件在 hub 目录用 `team/<团队>` agent 开会话，模型按「hub 配置 > `teams.<团队>.model`」解析
 - 返回 `target / sessionID / state / elapsedMs / text`；**只把摘要转述给用户，不转贴原文**
 - 查询任务单同样走这里，任务包开头写明："这是只读查询，产出报告即可，不改任何文件"
-- 续聊把 `sessionID` 传回 `tasks[].sessionID`；无依赖派单可并发（上限 4），**同一项目内部仍应串行**
+- 续聊把 `sessionID` 传回 `tasks[].sessionID`；无依赖派单可并发（上限 8），**同项目/同团队自动排队**
 - 跨团队需求仍按红线处理，不自作主张拆单中转
 
 **兜底：CLI 派发器**（插件不可用、或需要后台长任务时）。用 shell 工具、`background: true` 运行：

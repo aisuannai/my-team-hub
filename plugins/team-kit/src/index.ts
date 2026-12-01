@@ -8,7 +8,7 @@
 import { Plugin } from "@opencode/plugin"
 import { TeamKit } from "./rpc.js"
 import { join, resolve } from "node:path"
-import { readFile, readdir, rename, unlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises"
 
 const REGISTRY_REL = join("team", "registry.json")
 
@@ -64,6 +64,42 @@ async function writeRegistry(dir: string, value: Registry): Promise<void> {
       await unlink(tmp)
     } catch {}
   }
+}
+
+const DISPATCH_MAX_CONCURRENCY = 8
+const DISPATCH_DEFAULT_CONCURRENCY = 2
+const DISPATCH_SPOOL_BYTES = 4096
+const DISPATCH_PREVIEW_CHARS = 200
+
+// 同一项目/团队的任务串行排队，避免同工作树互相覆盖
+const dispatchQueues = new Map<string, Promise<void>>()
+
+async function withDispatchLock<T>(key: string, fn: () => Promise<T>): Promise<{ value: T; waitedMs: number }> {
+  const started = Date.now()
+  const prev = (dispatchQueues.get(key) ?? Promise.resolve()).catch(() => {})
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const tail = prev.then(() => gate)
+  dispatchQueues.set(key, tail)
+  await prev
+  const waitedMs = Date.now() - started
+  try {
+    return { value: await fn(), waitedMs }
+  } finally {
+    release()
+    if (dispatchQueues.get(key) === tail) dispatchQueues.delete(key)
+  }
+}
+
+async function spoolDispatchText(dir: string, target: string, sessionID: string, text: string): Promise<string> {
+  const outDir = join(dir, "team", "dispatch-out")
+  await mkdir(outDir, { recursive: true })
+  const safe = String(target).replace(/[^A-Za-z0-9._-]+/g, "_") || "task"
+  const path = join(outDir, `${Date.now()}-${safe}-${sessionID}.txt`)
+  await writeFile(path, text, "utf8")
+  return path
 }
 
 function parseModelRef(value?: string | null) {
@@ -277,7 +313,7 @@ export default Plugin.define({
         editor.add({
           name: "dispatch",
           description:
-            "进程内并发派发：按注册表给每个项目开独立 session（location.directory），并发执行只读/写任务，返回每个 session 的 sessionID、状态、耗时和最终文本。默认并发 2，上限 4。",
+            "进程内并发派发：按注册表给每个项目/团队开独立 session（location.directory）。同一项目/团队的任务自动排队（防同工作树冲突）；支持单任务 timeoutMs 超时中断、超过 4KB 的结果落盘（回执只带路径+200 字摘要）、sessionID 续聊、json/patch 交接。默认并发 2，上限 8。",
           options: { namespace: "team", codemode: true },
           input: {
             type: "object",
@@ -294,13 +330,15 @@ export default Plugin.define({
                     model: { type: "string", description: "覆盖模型 provider/model#variant" },
                     sessionID: { type: "string", description: "已有会话 ID；提供时在该会话续聊，不再新建" },
                     format: { type: "string", enum: ["text", "json", "patch"], description: "交接格式；json/patch 会追加输出约束" },
+                    timeoutMs: { type: "number", description: "该任务超时毫秒数；0/省略表示不限。超时会中断 session 并标记 timeout" },
                   },
                   required: ["prompt"],
                   additionalProperties: false,
                 },
                 description: "要并发派发的项目任务",
               },
-              concurrency: { type: "number", description: "并发数，默认 2，最大 4" },
+              concurrency: { type: "number", description: "并发数，默认 2，最大 8" },
+              timeoutMs: { type: "number", description: "所有任务的默认超时毫秒数；单任务 timeoutMs 优先，0/省略表示不限" },
             },
             required: ["tasks"],
             additionalProperties: false,
@@ -312,7 +350,11 @@ export default Plugin.define({
             const reg = read.value
             const tasks: any[] = Array.isArray(a.tasks) ? a.tasks : []
             if (!tasks.length) return { content: "错误：tasks 不能为空" }
-            const concurrency = Math.max(1, Math.min(4, Number(a.concurrency) || 2))
+            const concurrency = Math.max(
+              1,
+              Math.min(DISPATCH_MAX_CONCURRENCY, Number(a.concurrency) || DISPATCH_DEFAULT_CONCURRENCY),
+            )
+            const globalTimeout = Math.max(0, Math.min(86_400_000, Number(a.timeoutMs) || 0))
             const startedAll = Date.now()
 
             const results = await mapLimit(tasks, concurrency, async (task: any) => {
@@ -351,7 +393,9 @@ export default Plugin.define({
               } else if (task.format === "patch") {
                 prompt += "\n\n只输出 unified diff（从 ---/+++ 或 diff --git 开始），不要 Markdown 代码围栏，不要修改文件。"
               }
-              try {
+              const timeoutMs = Math.max(0, Math.min(86_400_000, Number(task.timeoutMs ?? globalTimeout) || 0))
+              const key = `${teamName ? "team" : "project"}:${target}`
+              const run = async () => {
                 let sessionID = String(task.sessionID || "")
                 if (!sessionID) {
                   const created = await ctx.session.create({
@@ -363,16 +407,46 @@ export default Plugin.define({
                   sessionID = created.id
                 }
                 await ctx.session.prompt({ sessionID, text: prompt })
-                await ctx.session.wait({ sessionID })
-                const messages = await ctx.session.context({ sessionID })
+                let timedOut = false
+                let interrupted = false
+                if (timeoutMs > 0) {
+                  let timer: any
+                  const timeout = new Promise<boolean>((resolve) => {
+                    timer = setTimeout(() => resolve(true), timeoutMs)
+                  })
+                  const done = ctx.session
+                    .wait({ sessionID })
+                    .then(() => false)
+                    .catch(() => false)
+                  timedOut = await Promise.race([done, timeout])
+                  clearTimeout(timer)
+                  if (timedOut) {
+                    try {
+                      const r = await ctx.session.interrupt({ sessionID })
+                      interrupted = Boolean((r as any)?.interrupted)
+                    } catch {}
+                  }
+                } else {
+                  await ctx.session.wait({ sessionID })
+                }
+                let messages: any[] = []
+                try {
+                  messages = (await ctx.session.context({ sessionID })) as any[]
+                } catch {}
                 const idle = [...messages].reverse().find((m: any) => m?.type === "idle")
-                let text = finalAssistantText(messages as any[])
+                let text = finalAssistantText(messages)
                 if (task.format === "json") {
                   try {
                     text = JSON.stringify(JSON.parse(text))
                   } catch {
                     // 让调用方看到原始文本，不静默吞错
                   }
+                }
+                const textBytes = Buffer.byteLength(text, "utf8")
+                let outputPath: string | undefined
+                if (textBytes > DISPATCH_SPOOL_BYTES) {
+                  outputPath = await spoolDispatchText(localDir, target, sessionID, text)
+                  text = text.slice(0, DISPATCH_PREVIEW_CHARS)
                 }
                 return {
                   target,
@@ -382,10 +456,19 @@ export default Plugin.define({
                   model,
                   resumed: Boolean(task.sessionID),
                   format: task.format || "text",
-                  state: (idle as any)?.outcome ?? "unknown",
+                  state: timedOut ? "timeout" : ((idle as any)?.outcome ?? "unknown"),
+                  timedOut,
+                  ...(timedOut ? { interrupted } : {}),
+                  ...(timeoutMs ? { timeoutMs } : {}),
                   elapsedMs: Date.now() - started,
+                  textBytes,
+                  ...(outputPath ? { outputPath, truncated: true } : {}),
                   text,
                 }
+              }
+              try {
+                const locked = await withDispatchLock(key, run)
+                return { ...locked.value, queuedMs: locked.waitedMs }
               } catch (e) {
                 return {
                   target,
@@ -394,6 +477,7 @@ export default Plugin.define({
                   model,
                   state: "failed",
                   elapsedMs: Date.now() - started,
+                  queuedMs: 0,
                   error: String(e),
                 }
               }

@@ -31,10 +31,10 @@ export default Plugin.define({
 
     // 侧边 + 菜单启动器
     ctx.add(MenuItem, () => ({
-      menu: "session.panel",
+      menu: "session.panel" as const,
       id: "team",
       title: "Team 面板",
-      icon: "folder",
+      icon: "folder" as const,
       run: openPanel,
     }))
 
@@ -66,7 +66,7 @@ export default Plugin.define({
           run: openPanel,
         }))
         return {
-          icon: "folder",
+          icon: "folder" as const,
           label: `Team · ${rows.length} 项目`,
           title: "团队项目",
           rows,
@@ -110,7 +110,8 @@ export default Plugin.define({
         }
       })
       const refetchAll = () => {
-        void Promise.all([refetchReg(), refetchStatus(), refetchSessions(), refetchModels(), pillRefetch()]).then(
+        const run = (r: any) => (typeof r === "function" ? r() : r?.refetch?.())
+        void Promise.all([run(refetchReg), run(refetchStatus), run(refetchSessions), run(refetchModels), run(pillRefetch)]).then(
           () => setFetchedAt(new Date().toLocaleTimeString()),
         )
       }
