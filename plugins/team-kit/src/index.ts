@@ -8,7 +8,7 @@
 import { Plugin } from "@opencode/plugin"
 import { TeamKit } from "./rpc.js"
 import { join } from "node:path"
-import { readFile, readdir, writeFile } from "node:fs/promises"
+import { readFile, readdir, rename, unlink, writeFile } from "node:fs/promises"
 
 const REGISTRY_REL = join("team", "registry.json")
 
@@ -22,7 +22,7 @@ interface RegistryProject {
   notes?: string
 }
 interface Registry {
-  teams: Record<string, { description?: string; projects: string[] }>
+  teams: Record<string, { description?: string; projects: string[]; model?: string }>
   projects: Record<string, RegistryProject>
 }
 
@@ -47,6 +47,22 @@ async function isHub(dir: string): Promise<boolean> {
     return true
   } catch {
     return false
+  }
+}
+
+async function writeRegistry(dir: string, value: Registry): Promise<void> {
+  const target = join(dir, REGISTRY_REL)
+  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`
+  const text = JSON.stringify(value, null, 2) + "\n"
+  await writeFile(tmp, text, "utf8")
+  try {
+    await rename(tmp, target)
+  } catch {
+    // Windows 上目标已存在时 rename 偶发失败：退回直接写，至少不丢更新
+    await writeFile(target, text, "utf8")
+    try {
+      await unlink(tmp)
+    } catch {}
   }
 }
 
@@ -87,7 +103,7 @@ export default Plugin.define({
         editor.add({
           name: "registry",
           description:
-            "读写团队项目注册表 team/registry.json。action=list|add|update|remove|model；add/update 需要 name，add 还需要 directory 与 description；model 需要 name 与 model（传空串清除）。",
+            "读写团队项目注册表 team/registry.json。action=list|add|update|remove|model；add/update 需要 name，add 还需要 directory 与 description；model 需要 name（项目）或 team（团队）与 model（传空串清除）。",
           options: { namespace: "team", codemode: true },
           input: {
             type: "object",
@@ -100,7 +116,7 @@ export default Plugin.define({
               model: {
                 type: "string",
                 description:
-                  "项目默认模型（provider/model，如 opencode-go/deepseek-v4.1-flash）。项目 .opencode/opencode.json 里显式配置的 model 优先；传空串表示清除。",
+                  "默认模型（provider/model，如 opencode-go/deepseek-v4.1-flash）。action=model 时按 name 写项目、按 team 写团队；项目 .opencode 配置里显式配置的 model 优先；传空串表示清除。",
               },
               capabilities: {
                 type: "array",
@@ -113,7 +129,7 @@ export default Plugin.define({
                 items: { type: "string" },
                 description: "更新 teams.<name>.projects 时使用（配合 team 参数）",
               },
-              team: { type: "string", description: "team 键名（配合 projects 使用）" },
+              team: { type: "string", description: "team 键名（配合 projects 或 action=model 使用）" },
               teamDescription: { type: "string", description: "新建/更新 team 时的一句话描述" },
             },
             required: ["action"],
@@ -133,17 +149,30 @@ export default Plugin.define({
               return { content: "错误：该 action 需要 name 参数（或提供 team 更新/删除团队）" }
             }
 
-            // 单独设置/清除项目默认模型：只动 model 字段，避免 update 的必填校验与字段覆盖
+            // 单独设置/清除默认模型：只动 model 字段，避免 update 的必填校验与字段覆盖
             if (a.action === "model") {
-              const proj = reg.projects[name!]
-              if (!proj) return { content: `错误：项目 ${name} 不存在` }
               if (a.model === undefined) {
                 return { content: "错误：action=model 需要 model 参数（传空串表示清除）" }
               }
               const m = String(a.model).trim()
+              // 团队模型：team=<团队名>，且没有给 name
+              if (!name && a.team) {
+                const team = reg.teams[a.team]
+                if (!team) return { content: `错误：团队 ${a.team} 不存在` }
+                if (m) team.model = m
+                else delete team.model
+                await writeRegistry(localDir, reg)
+                return {
+                  content: m
+                    ? `已将团队 ${a.team} 的默认模型设为 ${m}。\n注意：已生成的团队头 agent 需同步 frontmatter 的 model 行（或重新 /team/new）。`
+                    : `已清除团队 ${a.team} 的默认模型。`,
+                }
+              }
+              const proj = reg.projects[name!]
+              if (!proj) return { content: `错误：项目 ${name} 不存在` }
               if (m) proj.model = m
               else delete proj.model
-              await writeFile(join(localDir, REGISTRY_REL), JSON.stringify(reg, null, 2) + "\n", "utf8")
+              await writeRegistry(localDir, reg)
               return {
                 content: m
                   ? `已将项目 ${name} 的默认模型设为 ${m}。\n注意：若该项目 .opencode/opencode.json 里另有 model，以项目配置为准。`
@@ -155,7 +184,7 @@ export default Plugin.define({
             if (a.action === "remove" && !name && a.team) {
               if (!reg.teams[a.team]) return { content: `错误：团队 ${a.team} 不存在` }
               delete reg.teams[a.team]
-              await writeFile(join(localDir, REGISTRY_REL), JSON.stringify(reg, null, 2) + "\n", "utf8")
+              await writeRegistry(localDir, reg)
               return { content: `已移除团队 ${a.team}。当前 teams：${Object.keys(reg.teams).join(", ")}` }
             }
 
@@ -201,7 +230,7 @@ export default Plugin.define({
               }
             }
 
-            await writeFile(join(localDir, REGISTRY_REL), JSON.stringify(reg, null, 2) + "\n", "utf8")
+            await writeRegistry(localDir, reg)
             return { content: `已更新。当前注册表：\n${JSON.stringify(reg, null, 2)}` }
           },
         })
@@ -259,17 +288,49 @@ export default Plugin.define({
         },
         sessions: async () => {
           try {
-            const page: any = await ctx.session.list({ directory: hubDir!, limit: 12 })
-            const items: any[] = page?.data ?? page?.sessions ?? []
-            const sessions = items
-              .filter((s) => s?.title)
-              .slice(0, 10)
-              .map((s) => ({
-                title: s.title,
-                outcome: s.outcome ?? "unknown",
-                directory: s?.location?.directory ?? "",
-                tokens: s?.tokens?.input ?? 0,
-              }))
+            const r = await readRegistry(hubDir!)
+            const dirs = new Set<string>([hubDir!])
+            if (r.ok) {
+              for (const p of Object.values(r.value.projects)) {
+                if (!p?.directory) continue
+                const abs = /^[A-Za-z]:[\\/]/.test(p.directory) || p.directory.startsWith("/")
+                  ? p.directory
+                  : join(hubDir!, p.directory)
+                dirs.add(abs)
+              }
+            }
+            const pages: any[] = []
+            // 全局列表（可能包含跨项目会话；部分版本会排除 archived）
+            try {
+              pages.push(await ctx.session.list({ limit: 200 } as any))
+            } catch {}
+            for (const directory of dirs) {
+              try {
+                pages.push(await ctx.session.list({ directory, limit: 30 } as any))
+              } catch {}
+            }
+            const seen = new Set<string>()
+            const items: any[] = []
+            for (const page of pages) {
+              const rows = page?.data ?? page?.sessions ?? (Array.isArray(page) ? page : [])
+              for (const s of rows) {
+                if (!s?.id || !s?.title || seen.has(s.id)) continue
+                seen.add(s.id)
+                items.push(s)
+              }
+            }
+            items.sort((a, b) => (b?.time?.updated ?? b?.time?.created ?? 0) - (a?.time?.updated ?? a?.time?.created ?? 0))
+            const sessions = items.slice(0, 20).map((s) => ({
+              id: s.id,
+              title: s.title,
+              outcome: s.outcome ?? "unknown",
+              agent: s.agent ?? "",
+              model: s?.model ? `${s.model.providerID}/${s.model.id}` : "",
+              directory: s?.location?.directory ?? "",
+              tokens: s?.tokens?.input ?? 0,
+              updated: s?.time?.updated ?? s?.time?.created ?? 0,
+              archived: s?.archived ?? null,
+            }))
             return { sessions } as any
           } catch {
             return { sessions: [] } as any
@@ -284,7 +345,7 @@ export default Plugin.define({
           const m = String(input.model ?? "").trim()
           if (m) p.model = m
           else delete p.model
-          await writeFile(join(hubDir!, REGISTRY_REL), JSON.stringify(reg, null, 2) + "\n", "utf8")
+          await writeRegistry(hubDir!, reg)
           return { ok: true, model: m || null } as any
         },
         models: async () => {
@@ -321,13 +382,20 @@ export default Plugin.define({
           if (!r.ok) return { error: r.error } as any
           const reg = r.value
           const t = input.team as string
-          reg.teams[t] = {
-            description: input.description ?? reg.teams[t]?.description ?? "",
+          const prev = reg.teams[t]
+          const next: { description: string; projects: string[]; model?: string } = {
+            description: input.description ?? prev?.description ?? "",
             projects: input.projects as string[],
           }
-          const { writeFile: w } = await import("node:fs/promises")
-          await w(join(hubDir!, REGISTRY_REL), JSON.stringify(reg, null, 2) + "\n", "utf8")
-          return { ok: true } as any
+          if (prev?.model) next.model = prev.model
+          if (input.model !== undefined) {
+            const m = String(input.model ?? "").trim()
+            if (m) next.model = m
+            else delete next.model
+          }
+          reg.teams[t] = next
+          await writeRegistry(hubDir!, reg)
+          return { ok: true, model: next.model ?? null } as any
         },
       })
       cleanups.push(() => rpcReg.dispose())

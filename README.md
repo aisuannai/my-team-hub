@@ -1,6 +1,6 @@
 # my-team-hub — OpenCode 多 Agent 团队协作 Kit
 
-把一台电脑上的多个代码项目，组织成一支**有编制、有纪律的 AI 开发团队**：一个 hub 总管窗口统一入口，各项目自带独立的 agent / skill / MCP 配置，任务派发、结果中转、状态汇总全自动。全部基于 **OpenCode 原生机制**（agents / commands / plugins / permissions / `opencode run`），零自建胶水代码。
+把一台电脑上的多个代码项目，组织成一支**有编制、有纪律的 AI 开发团队**：一个 hub 总管窗口统一入口，各项目自带独立的 agent / skill / MCP 配置，任务派发、结果中转、状态汇总全自动。全部基于 **OpenCode 原生机制**（agents / commands / plugins / permissions / `opencode run`），只加了一个跨平台派发脚本。
 
 ```bash
 git clone git@github.com:aisuannai/my-team-hub.git D:\code\my-team-hub
@@ -34,8 +34,8 @@ orchestrator（hub 总管，mode: primary）—— 平台不是厨房
 三份隔离保证（均经实测，见 [TEST_PLAN.md](TEST_PLAN.md)）：
 
 1. **配置隔离**：每个项目只加载自己的 skill / MCP / agent / AGENTS.md。同名 agent ID（都叫 `worker`）在各项目内容不同，Location 级配置加载保证互不串扰；全局层的多余 MCP / skill 用「同名重声明 + disabled / permissions deny」在项目级裁剪。
-2. **上下文隔离**：worker 会话一次性、互相不可见（`--archived` 派发）；hub 总管从头到尾不读子项目代码，协作产物经团队头中转，主会话拿到的永远是摘要级信息。
-3. **权限分级**：orchestrator 只允许 `opencode run / api`，禁 `git push`、禁 subagent；高危操作（删文件、git push、装依赖、子任务 ≥3）必须先经用户确认。
+2. **上下文隔离**：worker 会话一次性、互相不可见（默认在 GUI 会话列表可见，便于盯进度）；hub 总管从头到尾不读子项目代码，协作产物经团队头中转，主会话拿到的永远是摘要级信息。
+3. **权限分级**：orchestrator 只允许 `opencode run / api` 与 `node bin/team-dispatch.mjs`，禁 `git push`、禁 subagent；高危操作（删文件、git push、装依赖、子任务 ≥3）必须先经用户确认。
 
 ## 单一事实来源：team/registry.json
 
@@ -59,6 +59,7 @@ orchestrator（hub 总管，mode: primary）—— 平台不是厨房
 - 「后端加 xx 接口，前端调用它」→ 拆单、派发、中转、汇总全自动
 - 「学到哪了 / 接口什么样」→ 转成查询任务单，团队头只凭 README / git log 作答，不派 worker 读代码
 - 大任务完成后的汇报固定为四项：**做了什么 / 文件清单 / 如何验证 / 遗留问题**
+- 派发统一走 `node bin/team-dispatch.mjs`（Windows 原生，不依赖 bash）；日志与 `status.json` 在系统临时目录，续聊用 `--resume`
 
 ## 目录结构
 
@@ -66,6 +67,8 @@ orchestrator（hub 总管，mode: primary）—— 平台不是厨房
 ├── AGENTS.md                  # hub 总管的行为规则（红线、派发格式；团队清单只认注册表注入）
 ├── INSTALL.md                 # 新电脑部署指南
 ├── TEST_PLAN.md               # 隔离与协作链路的完整验收记录
+├── bin/team-dispatch.mjs       # 跨平台派发器（模型解析 / status.json / --resume）
+├── bin/team-dispatch           # 旧版 bash 派发器（仅 Unix 保留）
 ├── .opencode/
 │   ├── agents/orchestrator.md # hub 总管 agent 定义（权限基线；路由只认注册表注入）
 │   ├── agents/team/           # 团队头 agents —— 本机实例，不入库，用 /team/new 生成
@@ -89,7 +92,7 @@ orchestrator（hub 总管，mode: primary）—— 平台不是厨房
 ## 前置要求
 
 - OpenCode（`npm install -g opencode`）
-- Node.js ≥ 20
+- Node.js ≥ 20（派发器 `bin/team-dispatch.mjs` 也用它；Windows 不需要 WSL / Git Bash）
 - Git
 - 模型 provider 账号（`/models` 登录，或配置 `{env:XXX_API_KEY}`）
 

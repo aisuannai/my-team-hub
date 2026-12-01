@@ -9,6 +9,9 @@ permissions:
     resource: "opencode api *"
     effect: allow
   - action: shell
+    resource: "node bin/team-dispatch.mjs *"
+    effect: allow
+  - action: shell
     resource: "git push *"
     effect: deny
   - action: subagent
@@ -42,16 +45,18 @@ permissions:
 
 ## 派发团队头的方法
 
+用 shell 工具、`background: true` 运行（命令结束时 OpenCode 会把结果通知回本会话）：
+
 ```
-opencode run "<自包含任务包>" --agent team/<name> --title "<tX-<团队>-关键词>" --archived --auto
+node bin/team-dispatch.mjs <团队> <任务文件> --hub --title "tX-<团队>-关键词" --wait
 ```
 
-- shell 工具的 `workdir` 设为**本 hub 目录**（团队头和你在同一目录，它自己负责跨项目派 worker）
-- 任务包必须自包含：目标、约束、验收标准、要求的汇报格式；**长任务包写临时 md 文件用 `--file` 附件派发**
-- **模型**：派 worker 一律走 `bin/team-dispatch <项目> <任务包>`——它按「项目 `.opencode` 配置的 model > `registry.json` 的 `projects.<项目>.model`」解析并显式传 `--model`，两边都没有直接报错；禁止裸 `opencode run`（会落到 CLI 免费默认模型）
-- 团队头（`--agent team/<name>`，workdir 为 hub）暂未纳入 registry 模型管理：派团队头时需显式 `--model`，否则同样会落到免费默认值
+- 派发器自动在 hub 目录执行，并默认使用 `--agent team/<团队>`
+- 任务包必须自包含：目标、约束、验收标准、要求的汇报格式；长任务包写临时 md 文件，作为第二个参数传入
+- **模型**：派发器按「hub 项目配置的 model > `teams.<团队>.model`」解析并显式传 `--model`；两边都没有直接报错。改团队模型用 `/team/model <团队> <provider/model>`
+- **不要**再裸跑 `opencode run`，也不要 `tail` 日志或 sleep 轮询；`status.json` 里有 sessionID、exitCode 与日志路径
 - 查询任务单用同一条命令，标题用 `q-<团队>-关键词`，任务包开头写明："这是只读查询，产出报告即可，不改任何文件"
-- 并行无依赖的派单可同时发出
+- 无依赖派单可并发（多个后台 shell）；同一项目内部仍应串行，避免同工作树互相覆盖
 
 ## 确认分级
 

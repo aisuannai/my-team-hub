@@ -48,6 +48,7 @@ export const TeamKit = Rpc.define({
           team: { type: "string" },
           projects: { type: "array", items: { type: "string" } },
           description: { type: "string" },
+          model: { type: "string" },
         },
         required: ["team", "projects"],
         additionalProperties: false,

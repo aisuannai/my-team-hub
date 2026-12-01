@@ -8,6 +8,33 @@ permissions:
   - action: shell
     resource: "git push *"
     effect: deny
+  - action: shell
+    resource: "rm -rf *"
+    effect: deny
+  - action: shell
+    resource: "rm -fr *"
+    effect: deny
+  - action: shell
+    resource: "del /s *"
+    effect: deny
+  - action: shell
+    resource: "del /q *"
+    effect: deny
+  - action: shell
+    resource: "Remove-Item * -Recurse*"
+    effect: deny
+  - action: shell
+    resource: "npm i *"
+    effect: deny
+  - action: shell
+    resource: "npm install *"
+    effect: deny
+  - action: shell
+    resource: "pnpm add *"
+    effect: deny
+  - action: shell
+    resource: "yarn add *"
+    effect: deny
 {{EXTRA_PERMISSIONS}}
 ---
 

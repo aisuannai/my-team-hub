@@ -74,6 +74,14 @@ cd D:\code\my-team-hub && git pull
 
 OpenCode 会热加载配置变化；若插件逻辑有变，重启一次 `opencode service restart` 即可。
 
+## Windows 派发器（v1.1）
+
+- 派发统一用 `node bin/team-dispatch.mjs <项目|团队> <任务文件>`，不再依赖 bash / setsid / python3；Windows、macOS、Linux 通用（Node ≥ 20）。
+- 旧版 `bin/team-dispatch`（bash）只保留给 Unix；Windows 上不要调用它，也不要用 WSL 绕。
+- 已生成的团队头 agent 不会自动更新：重新跑 `/team/new <团队> <项目...>`，或手动在 `.opencode/agents/team/<名>.md` frontmatter 加 `model: <provider/model>`，并删掉 `{{TEAM_MODEL_LINE}}` 占位行。
+- 新版派发默认不归档会话，GUI 会话列表可见；需要隐藏时给派发器加 `--archived`。
+- 冒烟（不跑模型、不产生费用）：`node bin/team-dispatch.mjs <项目> <任务文件> --dry-run`；派团队头加 `--hub`。
+- 状态与日志默认在系统临时目录的 `opencode/dispatch/`，`status.json` 含 pid / sessionID / exitCode / 日志路径。
 ## 版本路线
 
 - **v1（当前）**：Git 模板仓库形态，零 npm 发布成本
