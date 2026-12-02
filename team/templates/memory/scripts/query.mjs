@@ -68,6 +68,12 @@ function frontmatter(text) {
   return m ? m[1] : ""
 }
 
+/** 正文：去掉 frontmatter 后的内容（避免把元数据重复计分）。 */
+function documentBody(text) {
+  const m = text.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/)
+  return m ? text.slice(m[0].length) : text
+}
+
 function field(fm, key) {
   const m = fm.match(new RegExp(`^${key}:\\s*(.+)$`, "m"))
   return m ? m[1].trim().replace(/^"(.*)"$/, "$1") : ""
@@ -112,16 +118,16 @@ function scoreFile(file, keywords, projectFilter, root) {
 
   const task = field(fm, "task") || field(fm, "title") || ""
   const leftovers = field(fm, "leftovers")
-  const body = text.slice(fm.length)
+  const body = documentBody(text)
   const bodyLines = body.split(/\r?\n/)
 
   let score = 0
   let matched = 0
   for (const k of keywords) {
     let local = 0
-    local += countOccurrences(task, k) * 4
+    local += countOccurrences(task, k) * 8
     local += countOccurrences(fm, k) * 2
-    local += countOccurrences(leftovers, k) * 3
+    local += countOccurrences(leftovers, k) * 2
     local += countOccurrences(body, k) * 1
     if (local > 0) {
       matched += 1
