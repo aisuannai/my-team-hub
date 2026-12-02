@@ -38,7 +38,7 @@
 3. **按对话发生时间排序**：`next` 按卡片 frontmatter 的 `date` 升序取批；`merge` 按事件日期升序应用，晚到的旧事实不会覆盖较新结论。
 
 ```sh
-node scripts/scribe.mjs next --size 20
+node scripts/scribe.mjs next --size 20            # 日常模式加 --today
 node scripts/scribe.mjs ack <batchId>
 node scripts/scribe.mjs guard projects/demo-backend.md
 node scripts/scribe.mjs merge projects/demo-backend.md --updates updates.json

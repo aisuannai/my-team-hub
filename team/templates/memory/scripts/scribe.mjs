@@ -13,7 +13,7 @@
  *   - 默认记忆库根 = 本脚本上一级；测试可用 --root 指向临时目录。
  *
  * 用法：
- *   node scripts/scribe.mjs next [--size 20] [--json]
+ *   node scripts/scribe.mjs next [--size 20] [--today | --since YYYY-MM-DD] [--json]
  *   node scripts/scribe.mjs ack [<batchId>]
  *   node scripts/scribe.mjs status [--json]
  *   node scripts/scribe.mjs guard <文件> [--max-bytes 262144] [--json]
@@ -210,12 +210,26 @@ function newBatchId() {
   return `b-${Date.now()}-${randomBytes(3).toString("hex")}`
 }
 
+function localToday() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
 function cmdNext(root, args) {
   const size = Math.max(1, Math.min(1000, Number(args.flags.size || args.flags.batch || DEFAULT_BATCH) || DEFAULT_BATCH))
-  const cards = eventCards(root)
+  const since = args.flags.today ? localToday() : String(args.flags.since || "")
+  const until = String(args.flags.until || "")
+  const cards = eventCards(root).filter((c) => {
+    const day = c.date.slice(0, 10)
+    if (since && day < since) return false
+    if (until && day > until) return false
+    return true
+  })
   const byId = new Map(cards.map((c) => [c.id, c]))
   const state = loadState(root)
   const processed = new Set(state.processed)
+  const hadPending = Boolean(state.pending)
 
   let pending = state.pending
   if (pending) {
@@ -237,7 +251,8 @@ function cmdNext(root, args) {
   return {
     ok: true,
     batchId: pending?.batchId || "",
-    resumed: Boolean(pending && state.pending && pending.createdAt !== new Date().toISOString()),
+    resumed: hadPending && Boolean(pending),
+    filter: { since, until },
     size: batch.length,
     cards: batch,
     processed: state.processed.length,
@@ -552,7 +567,7 @@ function printHuman(cmd, r) {
       console.log("（没有待整理的事件卡）")
       return
     }
-    console.log(`批次 ${r.batchId}：${r.size} 张（已整理 ${r.processed}/${r.total}，剩余 ${r.remaining}）`)
+    console.log(`批次 ${r.batchId}：${r.size} 张（已整理 ${r.processed}/${r.total}，剩余 ${r.remaining}${r.filter?.since ? `，日期 ≥ ${r.filter.since}` : ""}）`)
     for (const c of r.cards) console.log(`  ${c.date.slice(0, 10)}  ${c.path}  ${c.project || ""} ${c.task || ""}`.trimEnd())
     console.log(`处理完用：node scripts/scribe.mjs ack ${r.batchId}`)
   } else if (cmd === "ack") {

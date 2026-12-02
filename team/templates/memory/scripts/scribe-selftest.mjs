@@ -97,6 +97,16 @@ function scenarioCheckpoint() {
   const state = JSON.parse(readFileSync(join(root, "private", "scribe-progress.json"), "utf8"))
   check("进度文件真实存在且可解析", Array.isArray(state.processed) && state.processed.length === 2, JSON.stringify(state.processed))
 
+  // 日常模式：--today 只取当天卡片（另开一个干净根，避免挂起批次干扰）
+  const rootToday = tmpRoot("today")
+  const d = new Date()
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+  event(rootToday, "today.md", "today", `${today} 12:00`)
+  event(rootToday, "old.md", "old", "2020-01-01 09:00")
+  const t = runJson(rootToday, ["next", "--size", "10", "--today"])
+  check("--today 只取当天卡片", (t.json?.cards || []).length === 1 && t.json.cards[0].id === "today", JSON.stringify(t.json?.cards))
+  if (!KEEP) rmSync(rootToday, { recursive: true, force: true })
+
   if (!KEEP) rmSync(root, { recursive: true, force: true })
 }
 
