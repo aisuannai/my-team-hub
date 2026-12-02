@@ -28,7 +28,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { dirname, isAbsolute, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { tmpdir } from "node:os"
 import { randomBytes } from "node:crypto"
@@ -186,7 +186,8 @@ function readMemoryConfig() {
     if (!r.ok) continue
     const mem = r.value?.options?.memory
     if (mem && typeof mem.dir === "string" && mem.dir.trim()) {
-      return { dir: mem.dir.trim(), machine: String(mem.machine || "windows-home") }
+      const dir = mem.dir.trim()
+      return { dir: isAbsolute(dir) ? dir : resolve(HUB_DIR, dir), machine: String(mem.machine || "windows-home") }
     }
   }
   return null

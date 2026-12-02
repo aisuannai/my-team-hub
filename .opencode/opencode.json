@@ -1,11 +1,18 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "default_agent": "orchestrator",
+  "options": {
+    "memory": { "dir": "../my-team-memory", "machine": "<你的机器名>" }
+  },
   "permissions": [
     { "action": "skill", "resource": "*", "effect": "deny" },
     { "action": "skill", "resource": "team-ops", "effect": "allow" },
     { "action": "shell", "resource": "opencode run *", "effect": "allow" },
     { "action": "shell", "resource": "opencode api *", "effect": "allow" },
+    { "action": "shell", "resource": "node bin/team-dispatch.mjs *", "effect": "allow" },
+    { "action": "shell", "resource": "node bin/team-init-memory.mjs *", "effect": "allow" },
+    { "action": "shell", "resource": "node *scripts/query.mjs*", "effect": "allow" },
+    { "action": "shell", "resource": "node *scripts/import-sessions.mjs*", "effect": "allow" },
     { "action": "shell", "resource": "git push *", "effect": "deny" },
     { "action": "subagent", "resource": "*", "effect": "deny" },
     { "action": "subagent", "resource": "explore", "effect": "allow" }

@@ -1,0 +1,93 @@
+# 团队记忆库
+
+派发管道的自动工作日志。每单干完，钩子自动拍下「信封」：派了什么、成没成、现场 git 有什么 commit、留了啥尾巴。agent 无感，零 token。
+
+## 这本账是什么
+
+- 输入只有一个：派发结果（OpenCode 会话 ID、状态、回执）。
+- 输出只有两样：`inbox/` 里的回执原文，`events/` 里的一页事件卡片。
+- 自动记账不调用任何模型；检索用 `scripts/query.mjs`（纯 Node，只读）。
+- 日终史官（把零散事件归纳成项目活页）是后续阶段，未上线前不手写 `projects/`。
+
+## 谁能写、写什么
+
+| 目录 | 谁写 | 说明 |
+|---|---|---|
+| `inbox/` | 只有脚本自动写（`remember.mjs` / `import-sessions.mjs`） | L0 原始回执，全量保真，一单一文件 |
+| `events/` | 只有脚本自动写 | L1 事件卡片，一单一文件 |
+| `projects/` | 只有日终史官维护 | L2 项目活页，一项目一页（模板见 `projects/_TEMPLATE.md`） |
+| `digest/` | 只有日终史官维护 | L2 月度时间线 |
+| `decisions/` | 史官起草后经主人确认才转正 | L3 拍板 |
+| `playbooks/` | 复盘时人工整理 | 套路与经验 |
+
+- `decisions/`：史官起草的草稿先放 `inbox/drafts/`，**主人一句「可以」确认后才转正入库**。
+- `verified` 翻牌：对账后改（本阶段未接）。
+- 人只做一件事：L3 确认。
+
+## 每条记录只留四样
+
+干了什么 / 拍板了什么 / 遗留什么 / 下次注意什么。
+
+## L1 口径（重要）
+
+`events/` **事实只增、元数据可补**：
+
+- 写定后不许改：卡片正文（回执摘要）、frontmatter 的 `project`、`state`、`evidence`；
+- 允许日终史官 / 对账补写：`type`、`leftovers`、`verified`。
+
+这不是「只增不改」，元数据可以补，事实不能翻案。
+
+## 生死
+
+- `inbox/` 超过 90 天移入 `inbox/archive/`；
+- `projects/` 的 `[done]` 遗留月末下沉到「已归档」段，活页保持 ≤150 行。
+
+## 绝不入库（红线）
+
+密码、token、API key、内网凭据、客户隐私。
+
+命中常见密钥模式的提交会被 `pre-commit` 直接拒绝（见 `scripts/scan-secrets.mjs`）。白名单放 `private/secret-allowlist.txt`，一行一个正则；`private/` 整个目录不入库。
+
+> 隐私提醒：`inbox/` 保存对话与回执原文，可能包含业务细节。**GitHub 远程库务必设为 private（私有）**；密钥扫描只兜常见模式，不能替代人工检查。
+
+## 首次使用
+
+```sh
+node scripts/setup.mjs
+```
+
+装好 `pre-commit` 钩子，之后每次提交都会先过密钥扫描。
+
+## 查询历史
+
+```sh
+node scripts/query.mjs <关键词...> [--project <项目名>] [--limit 5]
+```
+
+扫 `events/` + `projects/` + `digest/`，按命中度返回 top 5、文件路径与命中行摘录。只读、无副作用。hub 里对应命令是 `/team/history`。
+
+## 冷导入历史会话（可选）
+
+```sh
+node scripts/import-sessions.mjs --dry-run      # 先看清单
+node scripts/import-sessions.mjs                # 确认后全量导入
+```
+
+从本机 OpenCode 拉取 hub 与已登记项目目录下的历史会话，用模型提炼成 L1 卡片；幂等，已导入的会跳过。模型默认 `opencode-go/glm-5.3-flash`，可用 `IMPORT_MODEL` 环境变量覆盖。记忆库不在 hub 同级时，用 `--hub <hub 路径>` 或环境变量 `TEAM_MEMORY_HUB` 指定 hub。
+
+## 用 Obsidian 看账
+
+本目录就是普通 Markdown 仓库：用 Obsidian「打开文件夹作为库」即可按 `events/`、`projects/` 浏览，frontmatter 可直接做筛选。`.obsidian/` 已在 `.gitignore` 中，不会入库。
+
+## 目录
+
+```
+inbox/        L0 原始回执（archive/ 归档，drafts/ 拍板草稿）
+events/       L1 事件卡片
+digest/       L2 月度时间线
+projects/     L2 项目活页
+decisions/    L3 拍板
+playbooks/    复盘套路
+private/      本机敏感内容，永不入库
+scripts/      remember.mjs / query.mjs / import-sessions.mjs / scan-secrets.mjs / setup.mjs
+```

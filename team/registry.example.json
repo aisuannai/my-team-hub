@@ -1,6 +1,6 @@
 {
   "$comment": "团队项目注册表 —— 单一事实来源（本机实例数据，不入库；首次使用复制本文件为 team/registry.json，或直接用 /team/add-project 从零登记）。",
-  "$modelNote": "每个项目可设 \"model\": \"provider/model\"（如 opencode-go/deepseek-v4.1-flash），作为派发时的默认模型。项目自己的 .opencode/opencode.json 若显式配置 model，以项目配置为准；两处都没有时派发直接报错，不会回落免费模型。改模型用 /team/model <项目> <provider/model>，或 GUI Team 面板的下拉。",
+  "$modelNote": "每个项目可设 \"model\": \"<provider>/<model>\"，作为派发时的默认模型。项目自己的 .opencode/opencode.json 若显式配置 model，以项目配置为准；两处都没有时派发直接报错，不会回落免费模型。改模型用 /team/model <项目> <provider/model>，或 GUI Team 面板的下拉。",
   "$teamModelNote": "团队头也可设 \"model\"：teams.<团队>.model。派团队头时优先于 hub 配置；两处都没有时派发直接报错。改团队模型用 /team/model <团队> <provider/model>，或 team_registry action=model team=<团队>。",
   "teams": {},
   "projects": {}

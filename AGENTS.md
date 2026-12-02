@@ -1,4 +1,4 @@
-# muilt_agent_manager — 多项目协作入口
+# my-team-hub — 多项目协作入口
 
 本项目是团队多 agent 协作的**唯一入口**，主 agent（orchestrator）在此运行。用户只开这一个窗口。
 
@@ -14,7 +14,10 @@
 - 团队头与 worker 的会话互不可见；协作产物经上级中转
 - 高危操作（删除文件、git push、安装依赖）先经用户确认再执行
 - 团队注册表是单一事实来源：`team/registry.json`（由 team-kit 插件自动注入每个会话上下文；变更用 `team_registry` 工具，不要手改）
-- 记忆库钩子：每单结束自动落账到 `options.memory.dir`（默认 `D:\code\my-team-memory`），派发逻辑不感知。**`.opencode/opencode.json` 的 `options.memory` 字段按机器本地改**：`dir` 是记忆库路径，`machine` 是机器名；换机器时改这里，钩子失败只写 `.opencode/hook-error.log`，绝不影响派发
+- 记忆库钩子：每单结束自动落账到 `options.memory.dir`（缺省同级 `../my-team-memory`），派发逻辑不感知。**`.opencode/opencode.json` 的 `options.memory` 字段按机器本地改**：`dir` 是记忆库路径（可写相对 hub 的路径），`machine` 是机器名；换机器时改这里，钩子失败只写 `.opencode/hook-error.log`，绝不影响派发
+- 历史检索走 `/team/history`（`node <记忆库>/scripts/query.mjs <关键词>`，只读、零 token）；**不派 worker 翻记忆库**
+- 导入历史会话：用户说导入/补导 → 先 `node <记忆库>/scripts/import-sessions.mjs --dry-run` 出清单，确认后全量，跑完报计数；没建库先 `node bin/team-init-memory.mjs`
+- 记忆库读写纪律：`events/`、`inbox/` 只有脚本能写，任何会话不手改卡片；`projects/`、`digest/` 由日终史官维护（未上线前不写）
 
 ## 团队与项目
 

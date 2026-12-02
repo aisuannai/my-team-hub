@@ -7,7 +7,7 @@
 //   "plugins": [{ "package": "<kit绝对路径>/plugins/team-kit", "options": { "hub": "<kit绝对路径>" } }]
 import { Plugin } from "@opencode/plugin"
 import { TeamKit } from "./rpc.js"
-import { join, resolve } from "node:path"
+import { isAbsolute, join, resolve } from "node:path"
 import { spawn } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises"
@@ -106,15 +106,16 @@ async function spoolDispatchText(dir: string, target: string, sessionID: string,
 
 /** 机器本地的记忆库配置：插件 options.memory > hub .opencode/opencode.json 的 options.memory。 */
 function readMemoryConfig(hubDir: string, options: any): { dir: string; machine: string } | null {
+  const normalize = (dir: string) => (isAbsolute(dir) ? dir : resolve(hubDir, dir))
   const fromOptions = options?.memory
   if (fromOptions && typeof fromOptions.dir === "string" && fromOptions.dir.trim()) {
-    return { dir: fromOptions.dir.trim(), machine: String(fromOptions.machine || "windows-home") }
+    return { dir: normalize(fromOptions.dir.trim()), machine: String(fromOptions.machine || "windows-home") }
   }
   try {
     const raw = readFileSync(join(hubDir, ".opencode", "opencode.json"), "utf8")
     const mem = JSON.parse(raw)?.options?.memory
     if (mem && typeof mem.dir === "string" && mem.dir.trim()) {
-      return { dir: mem.dir.trim(), machine: String(mem.machine || "windows-home") }
+      return { dir: normalize(mem.dir.trim()), machine: String(mem.machine || "windows-home") }
     }
   } catch {}
   return null
@@ -242,7 +243,7 @@ export default Plugin.define({
               model: {
                 type: "string",
                 description:
-                  "默认模型（provider/model，如 opencode-go/deepseek-v4.1-flash）。action=model 时按 name 写项目、按 team 写团队；项目 .opencode 配置里显式配置的 model 优先；传空串表示清除。",
+                  "默认模型（provider/model，如 <provider>/<model>）。action=model 时按 name 写项目、按 team 写团队；项目 .opencode 配置里显式配置的 model 优先；传空串表示清除。",
               },
               capabilities: {
                 type: "array",

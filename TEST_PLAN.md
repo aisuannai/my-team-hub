@@ -6,10 +6,10 @@
 ## 架构与测试关注点总览
 
 ```
-D:\code\code\muilt_agent_manager     主项目：orchestrator（唯一入口，你只开这一个窗口）
+<hub 目录>     主项目：orchestrator（唯一入口，你只开这一个窗口）
      │  team.dispatch 插件（跨目录 session，插件优先）/ shell + opencode run（CLI 兜底）
-     ├──> D:\code\code\demo-backend    后端：worker agent + sequential-thinking MCP + api-conventions skill
-     └──> D:\code\code\demo-frontend   前端：worker agent + playwright MCP + ui-conventions skill
+     ├──> <demo-backend 目录>    后端：worker agent + sequential-thinking MCP + api-conventions skill
+     └──> <demo-frontend 目录>   前端：worker agent + playwright MCP + ui-conventions skill
 ```
 
 三个**重点验证目标**：
@@ -40,7 +40,7 @@ D:\code\code\muilt_agent_manager     主项目：orchestrator（唯一入口，�
 
 ### T2. 后端会话只看到后端的东西 `[A]`
 
-- 步骤（在 `D:\code\code\demo-backend` 目录执行）：
+- 步骤（在 `<demo-backend 目录>` 目录执行）：
   ```
   opencode run --agent worker "不要做任何修改。只汇报：1) 你可用的 MCP server 名称及其提供的工具名 2) 你可加载的 skill 列表（ID 即可）3) 用一句话说明你的角色 4) 你收到的项目说明(AGENTS.md)第一行内容" --auto
   ```
@@ -63,7 +63,7 @@ D:\code\code\muilt_agent_manager     主项目：orchestrator（唯一入口，�
 
 ### T3. 前端会话只看到前端的东西 `[A]`
 
-- 步骤（在 `D:\code\code\demo-frontend` 目录执行，同 T2 的命令）
+- 步骤（在 `<demo-frontend 目录>` 目录执行，同 T2 的命令）
 - 预期：
   - ✅ MCP 里有 `playwright`（工具为浏览器操作类）
   - ✅ skill 里有 `ui-conventions`
@@ -93,7 +93,7 @@ D:\code\code\muilt_agent_manager     主项目：orchestrator（唯一入口，�
 - 步骤：T2 / T3 的输出里已包含"项目说明第一行"，与各项目 `AGENTS.md` 文件实际内容比对。
 - 预期：各自只见各自的；没有出现主项目或对方项目的任何内容。
 - 实测记录：
-  - ✅ 通过。后端会话只见 `# demo-backend`，前端会话只见 `# demo-frontend`；主项目 AGENTS.md（"muilt_agent_manager — 多项目协作入口"）未出现在任何子会话中。另外本会话加载主项目 AGENTS.md 后（系统提示可见），进一步印证指令按 Location 注入
+  - ✅ 通过。后端会话只见 `# demo-backend`，前端会话只见 `# demo-frontend`；主项目 AGENTS.md（"my-team-hub — 多项目协作入口"）未出现在任何子会话中。另外本会话加载主项目 AGENTS.md 后（系统提示可见），进一步印证指令按 Location 注入
 
 ---
 
@@ -101,7 +101,7 @@ D:\code\code\muilt_agent_manager     主项目：orchestrator（唯一入口，�
 
 ### T6. 单项目小任务派发 `[U]`（建议你在 TUI 中做，观察交互过程）
 
-- 步骤：在 `D:\code\code\muilt_agent_manager` 打开 `opencode`，对 orchestrator 说：
+- 步骤：在 `<hub 目录>` 打开 `opencode`，对 orchestrator 说：
   > 给后端加一个 GET /health 健康检查端点，返回 {"status":"ok"}
 - 预期：
   - orchestrator **不自己写代码**，而是通过 `team.dispatch`（插件不可用时 CLI 兜底）派发（会话标题带 `team-<项目>-` 字样）
@@ -242,7 +242,7 @@ D:\code\code\muilt_agent_manager     主项目：orchestrator（唯一入口，�
 | --- | --- | --- |
 | demo-backend | sequential-thinking | browse/chrome-devtools/codegraph/docs-langchain/playwright/rea/reference-langchain（7个） |
 | demo-frontend | playwright | 其余 7 个 |
-| muilt_agent_manager | 无（orchestrator 不需要） | 7 个 |
+| my-team-hub | 无（orchestrator 不需要） | 7 个 |
 
 skill 会话实测：后端只见 `api-conventions`；前端只见 `ui-conventions` + `frontend-design`（有意保留，对前端有用）。
 

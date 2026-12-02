@@ -5,7 +5,7 @@ description: 多 agent 团队的操作手册：接入/移除项目、管理子�
 
 # 多 Agent 团队操作手册
 
-本团队以 `muilt_agent_manager` 为唯一入口（orchestrator），子项目各自持有独立的 `.opencode/` 配置。注册表 `team/registry.json` 是单一事实来源，由 team-registry 插件自动注入会话上下文。
+本团队以 `my-team-hub` 为唯一入口（orchestrator），子项目各自持有独立的 `.opencode/` 配置。注册表 `team/registry.json` 是单一事实来源，由 team-registry 插件自动注入会话上下文。
 
 ## 铁律（历史踩坑沉淀，违反任何一条都会翻车）
 
