@@ -6,6 +6,8 @@ export interface RecallLimits {
 
 export interface RecallInput {
   project?: string
+  /** 团队派单的成员项目清单（与 project 并列参与装备表 / 坑卡 / 决策 / events 匹配）。 */
+  projects?: string[]
   bot?: string
   text?: string
   /** 工具版覆盖预算：maxCards 1–10，maxChars 100–2000；不传用 RECALL_LIMITS。 */

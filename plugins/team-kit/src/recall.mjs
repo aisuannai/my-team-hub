@@ -271,17 +271,18 @@ function parseLoadoutEntries(text) {
   return out
 }
 
-function loadoutMatches(fm, fileName, project, bot) {
+function loadoutMatches(fm, fileName, projects, bot) {
   const base = lower(basename(fileName, ".md"))
-  const projectKey = lower(project)
+  // 团队派单时 projects 是成员项目清单：任一成员命中即算命中（v2-A3）。
+  const projectKeys = (Array.isArray(projects) ? projects : [projects]).map(lower).filter(Boolean)
   const botKey = lower(bot)
   const botShort = botKey.includes("/") ? botKey.split("/").pop() : botKey
   const fmProjects = fmList(fm, "projects").map(lower)
   const fmBots = fmList(fm, "bots").map(lower)
-  if (projectKey && base === projectKey) return true
+  if (projectKeys.includes(base)) return true
   if (botKey && base === botKey) return true
   if (botShort && base === botShort) return true
-  if (projectKey && fmProjects.includes(projectKey)) return true
+  if (projectKeys.some((p) => fmProjects.includes(p))) return true
   if (botKey && fmBots.includes(botKey)) return true
   if (botShort && fmBots.includes(botShort)) return true
   return false
@@ -291,11 +292,17 @@ function loadoutMatches(fm, fileName, project, bot) {
 
 function collect(root, input, deadline, degraded, budget) {
   const project = String(input.project || "").trim()
+  // projects：团队派单时的成员项目清单（与 project 并列参与匹配；v2-A3）。
+  const memberProjects = Array.isArray(input.projects)
+    ? input.projects.map((p) => String(p || "").trim()).filter(Boolean)
+    : []
+  const projectKeys = [...new Set([project, ...memberProjects].filter(Boolean))]
+  const projectKeySet = new Set(projectKeys.map(lower))
   const bot = String(input.bot || "").trim()
   const text = String(input.text || "")
   const baseTokens = tokenize(text)
   // 项目名 / bot 名只当加权信号，不单独触发命中，避免“派给谁就塞谁的整页”。
-  const exclude = new Set([...tokenize(project), ...tokenize(bot)])
+  const exclude = new Set([...projectKeys.flatMap((p) => [...tokenize(p)]), ...tokenize(bot)])
   const tokens = new Set([...baseTokens].filter((t) => !exclude.has(t)))
 
   const cards = []
@@ -313,7 +320,7 @@ function collect(root, input, deadline, degraded, budget) {
     const full = join(loadoutDir, name)
     const head = readHead(full)
     const { fm } = splitCard(head)
-    if (!loadoutMatches(fm, name, project, bot)) continue
+    if (!loadoutMatches(fm, name, projectKeys, bot)) continue
     for (const entry of parseLoadoutEntries(readAll(full))) {
       guard()
       const target = inside(root, entry.rel)
@@ -338,7 +345,7 @@ function collect(root, input, deadline, degraded, budget) {
     const { fm } = splitCard(head)
     const title = fmField(fm, "title") || headingOf(splitCard(head).body, basename(name, ".md"))
     const cardProject = fmField(fm, "project")
-    const sameProject = project && lower(cardProject) === lower(project)
+    const sameProject = projectKeys.some((p) => lower(cardProject) === lower(p))
     const hit = textScore(`${title}\n${fm}`, tokens)
     if (!sameProject && hit.score < 2) continue
     cards.push({
@@ -370,30 +377,30 @@ function collect(root, input, deadline, degraded, budget) {
     })
   }
 
-  // ④ 目标项目活页的「坑与注意」：只读这一个文件，逐条匹配
-  if (project) {
-    const slug = toPosix(project).replace(/[^A-Za-z0-9._\u4e00-\u9fff-]+/g, "-").replace(/^-+|-+$/g, "")
+  // ④ 目标项目活页的「坑与注意」：只读目标项目页，逐条匹配。
+  //    团队派单时 projectKeys 含团队名 + 全部成员项目，成员项目的坑卡都会进入候选（v2-A3）。
+  for (const targetProject of projectKeys) {
+    const slug = toPosix(targetProject).replace(/[^A-Za-z0-9._\u4e00-\u9fff-]+/g, "-").replace(/^-+|-+$/g, "")
     const rel = `projects/${slug}.md`
     const full = inside(root, rel)
-    if (full) {
+    if (!full) continue
+    guard()
+    const textAll = readAll(full)
+    const { fm, body } = splitCard(textAll)
+    const pits = bullets(section(body, "坑与注意"))
+    for (const pit of pits) {
       guard()
-      const textAll = readAll(full)
-      const { body } = splitCard(textAll)
-      const pits = bullets(section(body, "坑与注意"))
-      for (const pit of pits) {
-        guard()
-        const clean = stripEvidence(pit)
-        const hit = textScore(clean, tokens)
-        if (hit.score < 2) continue
-        cards.push({
-          path: rel,
-          summary: clip(clean, 120),
-          source: "project-pit",
-          mandatory: false,
-          score: hit.score + 4, // 项目活页命中比泛泛的 event 更值钱
-          date: fmField(splitCard(textAll).fm, "updated"),
-        })
-      }
+      const clean = stripEvidence(pit)
+      const hit = textScore(clean, tokens)
+      if (hit.score < 2) continue
+      cards.push({
+        path: rel,
+        summary: clip(clean, 120),
+        source: "project-pit",
+        mandatory: false,
+        score: hit.score + 4, // 项目活页命中比泛泛的 event 更值钱
+        date: fmField(fm, "updated"),
+      })
     }
   }
 
@@ -412,7 +419,7 @@ function collect(root, input, deadline, degraded, budget) {
     const task = fmField(fm, "task") || fmField(fm, "title")
     if (!task) continue
     const eventProject = fmField(fm, "project")
-    if (project && eventProject && lower(eventProject) !== lower(project)) continue
+    if (projectKeys.length && eventProject && !projectKeySet.has(lower(eventProject))) continue
     const hit = textScore(task, tokens)
     if (hit.score < 2) continue
     cards.push({

@@ -71,6 +71,8 @@ node scripts/query.mjs <关键词...> [--project <项目名>] [--limit 5]
 
 两个派发出口（`bin/team-dispatch.mjs` 与 `team.dispatch`）会在简报末尾附一段「【记忆提醒】」：最多 3 张卡、合计 ≤500 字、召回 ≤2 秒，失败或超时静默跳过，不影响派单。召回范围是 `loadouts/` + `decisions/` + `playbooks/` 标题 + 目标项目活页的「坑与注意」+ 最近 7 天 `events/`；`inbox/`（含 drafts）永不召回。
 
+派给**团队**（`team.dispatch` 的 `team` 或 `team-dispatch.mjs --hub <团队>`）时，会按 `team/registry.json` 的 `teams.<团队>.projects` 映射到成员项目，再对每个成员项目做召回：成员项目的装备表、坑卡与决策都会进入候选，团队名本身仍参与匹配。
+
 `loadouts/` 里的 md 按文件名（bot 名或项目名）匹配派单目标，一行一条必带卡：
 
 ```md

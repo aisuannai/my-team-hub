@@ -8,6 +8,7 @@
  * 场景 2：demo-frontend + 完全不相干的活     → 无提醒段
  * 场景 3：装备表给 hub 写必带             → 任务无关也带上
  * 场景 4：装备表 6 条 + 超长路径            → 3 张 / 500 字封顶降级
+ * 场景 5：团队名 + 成员项目清单             → 成员装备表 / 坑卡能带上（v2-A3）
  */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -175,6 +176,35 @@ function main() {
       }),
     )
     rmSync(tmp, { recursive: true, force: true })
+  }
+
+  // 场景 5：团队名 → 成员项目映射（v2-A3）
+  {
+    const text = "3000 端口被其他会话残留的 node 进程占用，先按 PID 精确清理再重启，确认 /health 正常"
+    const before = buildRecallBlock(args.memory, {
+      project: "fullstack",
+      bot: "team/fullstack",
+      text,
+    })
+    const r = buildRecallBlock(args.memory, {
+      project: "fullstack",
+      projects: ["demo-backend", "demo-frontend"],
+      bot: "team/fullstack",
+      text,
+    })
+    results.push(
+      printResult("场景 5 · 团队名映射成员项目", r, (x) => {
+        const fails = []
+        if (!x.markdown) fails.push("团队派单没有生成提醒段")
+        if (!x.cards.some((c) => c.source === "loadout" && c.path === "projects/demo-backend.md"))
+          fails.push("未带成员项目装备表")
+        if (!x.cards.some((c) => c.source === "project-pit" && c.path === "projects/demo-backend.md"))
+          fails.push("未带成员项目坑卡")
+        if (before.cards.some((c) => c.source === "project-pit"))
+          fails.push("未传成员项目时不应命中成员坑卡（映射未生效）")
+        return fails
+      }),
+    )
   }
 
   const ok = results.every(Boolean)

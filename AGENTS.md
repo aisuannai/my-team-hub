@@ -15,7 +15,8 @@
 - 高危操作（删除文件、git push、安装依赖）先经用户确认再执行
 - 团队注册表是单一事实来源：`team/registry.json`（由 team-kit 插件自动注入每个会话上下文；变更用 `team_registry` 工具，不要手改）
 - 记忆库钩子：每单结束自动落账到 `options.memory.dir`（缺省同级 `../my-team-memory`），派发逻辑不感知。**`.opencode/opencode.json` 的 `options.memory` 字段按机器本地改**：`dir` 是记忆库路径（可写相对 hub 的路径），`machine` 是机器名；换机器时改这里，钩子失败只写 `.opencode/hook-error.log`，绝不影响派发
-- 派单自动带记忆：两个出口（`bin/team-dispatch.mjs` 与 `team.dispatch`）派单前共用一个召回模块，在进程内读 `loadouts/`、`decisions/`、`playbooks/` 标题、目标项目活页的「坑与注意」、最近 7 天 `events/`，把最多 3 张卡 / 500 字的「记忆提醒」附在简报末尾；`inbox/`（含 drafts）永不召回；超时或异常静默跳过，派发不依赖它。装备表格式见记忆库 `loadouts/_TEMPLATE.md`
+- 派单自动带记忆：两个出口（`bin/team-dispatch.mjs` 与 `team.dispatch`）派单前共用一个召回模块，在进程内读 `loadouts/`、`decisions/`、`playbooks/` 标题、目标项目活页的「坑与注意」、最近 7 天 `events/`，把最多 3 张卡 / 500 字的「记忆提醒」附在简报末尾；`inbox/`（含 drafts）永不召回；超时或异常静默跳过，派发不依赖它。装备表格式见记忆库 `loadouts/_TEMPLATE.md`。团队派单按 `team/registry.json` 的 `teams.<团队>.projects` 映射成员项目，成员项目的装备表、坑卡、决策都参与召回（v2-A3）
+- 派单回执：`state=failed` 时带 `error`（错误摘要 + worker 会话错误输出首行）；成功回执结构不变（v2-A2）
 - 途中查记忆（工具版）：派单后 worker 觉得旧账不够，随时跑 `team-recall "<关键词>" [--project <名>] [--bot <名>] [--limit N]`（等价 `node <hub>/bin/team-recall.mjs ...`；默认 3 张 / 1500 字 / 2 秒，`--limit` 最大 10）；只读、`inbox/` 不进、零 LLM；无命中输出「（无相关记忆）」退出 0，查询失败 stderr 一行「查询失败：<原因>」+ 非零退出码。派单简报里的【记忆提醒】末尾会提示这一入口
 - 历史检索走 `/team/history`（`node <记忆库>/scripts/query.mjs <关键词>`，只读、零 token）；**不派 worker 翻记忆库**
 - 导入历史会话：用户说导入/补导 → 先 `node <记忆库>/scripts/import-sessions.mjs --dry-run` 出清单，确认后全量，跑完报计数；没建库先 `node bin/team-init-memory.mjs`

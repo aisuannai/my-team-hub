@@ -439,6 +439,8 @@ export default Plugin.define({
               let directory = ""
               let agent = ""
               let model: string | null = null
+              // 团队派单：把 registry.teams.<团队>.projects 作为成员项目清单交给召回（v2-A3）。
+              let recallProjects: string[] = []
               if (teamName) {
                 const team = reg.teams?.[teamName]
                 if (!team) {
@@ -447,6 +449,7 @@ export default Plugin.define({
                 directory = localDir
                 agent = String(task.agent || `team/${teamName}`)
                 model = task.model || team.model || null
+                recallProjects = Array.isArray(team.projects) ? team.projects.map(String) : []
               } else if (projectName) {
                 const project = reg.projects[projectName]
                 if (!project) {
@@ -477,6 +480,7 @@ export default Plugin.define({
                 try {
                   const rec = buildRecallBlock(memoryCfg.dir, {
                     project: target,
+                    ...(recallProjects.length ? { projects: recallProjects } : {}),
                     bot: agent,
                     text: String(task.prompt || ""),
                     judge: memoryCfg.recall.judge,

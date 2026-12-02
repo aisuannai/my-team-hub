@@ -212,12 +212,19 @@ function readMemoryConfig() {
 
 const EMPTY_RECALL = { markdown: "", cards: [], candidates: 0, elapsedMs: 0, degraded: [] }
 
-/** 装备式召回：失败/超时静默为空，派单不依赖它。 */
-function recallForDispatch(project, agent, text) {
+/** 装备式召回：失败/超时静默为空，派单不依赖它。团队派单传成员项目清单（v2-A3）。 */
+function recallForDispatch(project, agent, text, projects = []) {
   try {
     const mem = readMemoryConfig()
     if (!mem) return EMPTY_RECALL
-    const r = buildRecallBlock(mem.dir, { project, bot: agent, text, judge: mem.recall?.judge, hint: true })
+    const r = buildRecallBlock(mem.dir, {
+      project,
+      ...(projects.length ? { projects } : {}),
+      bot: agent,
+      text,
+      judge: mem.recall?.judge,
+      hint: true,
+    })
     return {
       markdown: r.markdown,
       cards: r.cards,
@@ -637,7 +644,12 @@ async function main() {
   // 派单前装备式召回：读记忆库文件拼「记忆提醒」，失败/超时静默跳过。
   // 提醒块含换行，不塞命令行（Windows cmd 会拆行），改为运行时追加到任务文件副本。
   const taskText = taskfile === "-" ? stdinText : readFileSync(absTask, "utf8")
-  const recall = recallForDispatch(project, runAgent, taskText)
+  const recall = recallForDispatch(
+    project,
+    runAgent,
+    taskText,
+    isTeam && Array.isArray(entry.projects) ? entry.projects.map(String) : [],
+  )
 
   const runArgs = buildArgs({
     agent: runAgent,
