@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# team-recall — worker 干活途中查团队记忆（工具版）
+# 与派单召回共用 plugins/team-kit/src/recall.mjs；只读、零 LLM。
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec node "$HERE/team-recall.mjs" "$@"

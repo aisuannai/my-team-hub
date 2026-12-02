@@ -14,8 +14,26 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import { basename, join, relative, resolve, sep } from "node:path"
 
 export const RECALL_LIMITS = Object.freeze({ maxCards: 3, maxChars: 500, timeoutMs: 2000 })
+// 工具版（worker 途中主动查询）：卡片上限放到 10、字数放宽到 1500；超时仍是 2 秒。
+export const RECALL_TOOL_LIMITS = Object.freeze({ maxCards: 3, maxChars: 1500, timeoutMs: 2000 })
+export const RECALL_HINT = '途中需要更多旧账：跑 team-recall "<关键词>"（结果用前请核实）'
 export const RECALL_HEADER = "【记忆提醒】以下来自团队记忆库，用前请核实："
 export const RECALL_DEFAULTS = Object.freeze({ judge: "off" })
+
+function intIn(value, min, max, fallback) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, Math.trunc(n)))
+}
+
+/** 解析本次召回的预算；工具版传 maxCards / maxChars，派单版用默认值。 */
+export function resolveRecallBudget(input = {}) {
+  return {
+    maxCards: intIn(input.maxCards, 1, 10, RECALL_LIMITS.maxCards),
+    maxChars: intIn(input.maxChars, 100, 2000, RECALL_LIMITS.maxChars),
+    timeoutMs: intIn(input.timeoutMs, 100, 10_000, RECALL_LIMITS.timeoutMs),
+  }
+}
 
 const SKIP_FILES = new Set(["_TEMPLATE.md", ".gitkeep", ".DS_Store"])
 const HEAD_BYTES = 8192
@@ -271,7 +289,7 @@ function loadoutMatches(fm, fileName, project, bot) {
 
 // —— 召回主流程 ——
 
-function collect(root, input, deadline, degraded) {
+function collect(root, input, deadline, degraded, budget) {
   const project = String(input.project || "").trim()
   const bot = String(input.bot || "").trim()
   const text = String(input.text || "")
@@ -424,7 +442,7 @@ function collect(root, input, deadline, degraded) {
       a.path.localeCompare(b.path),
   )
 
-  if (deduped.length > RECALL_LIMITS.maxCards) degraded.add(`cards:${RECALL_LIMITS.maxCards}`)
+  if (deduped.length > budget.maxCards) degraded.add(`cards:${budget.maxCards}`)
   return deduped
 }
 
@@ -435,6 +453,8 @@ export function judgeCandidates(cards) {
 
 export function buildRecallBlock(memDir, input = {}) {
   const started = Date.now()
+  const budget = resolveRecallBudget(input)
+  const hint = input.hint === true ? `\n${RECALL_HINT}` : ""
   const result = {
     markdown: "",
     header: RECALL_HEADER,
@@ -442,7 +462,7 @@ export function buildRecallBlock(memDir, input = {}) {
     candidates: 0,
     elapsedMs: 0,
     degraded: [],
-    budget: RECALL_LIMITS,
+    budget,
     judge: String(input.judge || RECALL_DEFAULTS.judge),
   }
   if (!memDir) return result
@@ -452,10 +472,10 @@ export function buildRecallBlock(memDir, input = {}) {
   const degraded = new Set()
   let ranked = []
   try {
-    ranked = collect(root, input, started + RECALL_LIMITS.timeoutMs, degraded)
+    ranked = collect(root, input, started + budget.timeoutMs, degraded, budget)
   } catch (e) {
     result.elapsedMs = Date.now() - started
-    if (String(e?.message || e).includes("timeout")) degraded.add(`timeout:${RECALL_LIMITS.timeoutMs}`)
+    if (String(e?.message || e).includes("timeout")) degraded.add(`timeout:${budget.timeoutMs}`)
     result.degraded = [...degraded]
     return result // 静默跳过：召回失败不产生任何提醒
   }
@@ -470,18 +490,18 @@ export function buildRecallBlock(memDir, input = {}) {
     }
   }
 
-  const picked = ranked.slice(0, RECALL_LIMITS.maxCards)
+  const picked = ranked.slice(0, budget.maxCards)
   let rows = picked.map((c) => ({ summary: c.summary, path: c.path, card: c }))
   const build = () =>
-    RECALL_HEADER + "\n" + rows.map((r) => `- ${r.summary} — ${r.path}`).join("\n")
+    RECALL_HEADER + "\n" + rows.map((r) => `- ${r.summary} — ${r.path}`).join("\n") + hint
 
-  // 字数封顶：先截最后一条摘要，实在放不下再丢卡。
-  while (rows.length && build().length > RECALL_LIMITS.maxChars) {
-    degraded.add(`chars:${RECALL_LIMITS.maxChars}`)
+  // 字数封顶：先截最后一条摘要，实在放不下再丢卡；提示行计入同一封顶。
+  while (rows.length && build().length > budget.maxChars) {
+    degraded.add(`chars:${budget.maxChars}`)
     const last = rows[rows.length - 1]
     const head = RECALL_HEADER + "\n" + rows.slice(0, -1).map((r) => `- ${r.summary} — ${r.path}`).join("\n")
-    const prefix = (rows.length > 1 ? head + "\n" : head).length
-    const room = RECALL_LIMITS.maxChars - prefix - 2 - 3 - last.path.length
+    const prefix = (rows.length > 1 ? head + "\n" : head).length + hint.length
+    const room = budget.maxChars - prefix - 2 - 3 - last.path.length
     if (room >= 16) {
       last.summary = clip(last.summary, room - 1)
       last.card.summary = last.summary

@@ -217,7 +217,7 @@ function recallForDispatch(project, agent, text) {
   try {
     const mem = readMemoryConfig()
     if (!mem) return EMPTY_RECALL
-    const r = buildRecallBlock(mem.dir, { project, bot: agent, text, judge: mem.recall?.judge })
+    const r = buildRecallBlock(mem.dir, { project, bot: agent, text, judge: mem.recall?.judge, hint: true })
     return {
       markdown: r.markdown,
       cards: r.cards,

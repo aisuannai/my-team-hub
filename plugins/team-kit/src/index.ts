@@ -479,6 +479,7 @@ export default Plugin.define({
                     bot: agent,
                     text: String(task.prompt || ""),
                     judge: memoryCfg.recall.judge,
+                    hint: true,
                   })
                   if (rec.markdown) prompt += `\n\n${rec.markdown}`
                   recallInfo = {
