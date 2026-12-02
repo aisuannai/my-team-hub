@@ -17,6 +17,7 @@
  */
 import { spawn, spawnSync } from "node:child_process"
 import {
+  appendFileSync,
   createWriteStream,
   existsSync,
   mkdirSync,
@@ -172,6 +173,55 @@ function readProjectModel(dir) {
   return { model: "", file: "" }
 }
 
+/** 机器本地的记忆库配置：hub .opencode/opencode.json 的 options.memory。 */
+function readMemoryConfig() {
+  const candidates = [
+    join(HUB_DIR, ".opencode", "opencode.json"),
+    join(HUB_DIR, ".opencode", "opencode.jsonc"),
+    join(HUB_DIR, "opencode.json"),
+  ]
+  for (const path of candidates) {
+    if (!existsSync(path)) continue
+    const r = readJsonc(path)
+    if (!r.ok) continue
+    const mem = r.value?.options?.memory
+    if (mem && typeof mem.dir === "string" && mem.dir.trim()) {
+      return { dir: mem.dir.trim(), machine: String(mem.machine || "windows-home") }
+    }
+  }
+  return null
+}
+
+function appendHookError(message) {
+  try {
+    mkdirSync(join(HUB_DIR, ".opencode"), { recursive: true })
+    appendFileSync(join(HUB_DIR, ".opencode", "hook-error.log"), `${new Date().toISOString()} ${message}\n`, "utf8")
+  } catch {}
+}
+
+/** fire-and-forget：记忆钩子，失败不影响派发。 */
+function fireMemoryHook(statusPath) {
+  try {
+    const mem = readMemoryConfig()
+    if (!mem) return
+    const script = join(mem.dir, "scripts", "remember.mjs")
+    if (!existsSync(script)) {
+      appendHookError(`remember.mjs 不存在：${script}`)
+      return
+    }
+    const hook = spawn(process.execPath, [script, "--status", statusPath, "--hub", HUB_DIR], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      cwd: HUB_DIR,
+    })
+    hook.on("error", (e) => appendHookError(`spawn 失败：${String(e)}`))
+    hook.unref()
+  } catch (e) {
+    appendHookError(`记忆钩子异常：${e?.stack || e}`)
+  }
+}
+
 function listModels() {
   const r = spawnSync(OPENCODE_BIN, ["models"], {
     shell: IS_WIN,
@@ -315,6 +365,7 @@ function runJob(job, opts = {}) {
         endedAt: new Date().toISOString(),
         sessionID: sessionID || null,
       })
+      fireMemoryHook(job.status)
       resolvePromise(127)
       return
     }
@@ -361,6 +412,7 @@ function runJob(job, opts = {}) {
         endedAt: new Date().toISOString(),
         sessionID: sessionID || null,
       })
+      fireMemoryHook(job.status)
       resolvePromise(127)
     })
 
@@ -378,6 +430,7 @@ function runJob(job, opts = {}) {
         endedAt: new Date().toISOString(),
         sessionID: sessionID || null,
       })
+      fireMemoryHook(job.status)
       resolvePromise(exitCode)
     })
   })

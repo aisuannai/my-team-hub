@@ -14,6 +14,7 @@
 - 团队头与 worker 的会话互不可见；协作产物经上级中转
 - 高危操作（删除文件、git push、安装依赖）先经用户确认再执行
 - 团队注册表是单一事实来源：`team/registry.json`（由 team-kit 插件自动注入每个会话上下文；变更用 `team_registry` 工具，不要手改）
+- 记忆库钩子：每单结束自动落账到 `options.memory.dir`（默认 `D:\code\my-team-memory`），派发逻辑不感知。**`.opencode/opencode.json` 的 `options.memory` 字段按机器本地改**：`dir` 是记忆库路径，`machine` 是机器名；换机器时改这里，钩子失败只写 `.opencode/hook-error.log`，绝不影响派发
 
 ## 团队与项目
 

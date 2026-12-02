@@ -8,6 +8,8 @@
 import { Plugin } from "@opencode/plugin"
 import { TeamKit } from "./rpc.js"
 import { join, resolve } from "node:path"
+import { spawn } from "node:child_process"
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises"
 
 const REGISTRY_REL = join("team", "registry.json")
@@ -100,6 +102,55 @@ async function spoolDispatchText(dir: string, target: string, sessionID: string,
   const path = join(outDir, `${Date.now()}-${safe}-${sessionID}.txt`)
   await writeFile(path, text, "utf8")
   return path
+}
+
+/** 机器本地的记忆库配置：插件 options.memory > hub .opencode/opencode.json 的 options.memory。 */
+function readMemoryConfig(hubDir: string, options: any): { dir: string; machine: string } | null {
+  const fromOptions = options?.memory
+  if (fromOptions && typeof fromOptions.dir === "string" && fromOptions.dir.trim()) {
+    return { dir: fromOptions.dir.trim(), machine: String(fromOptions.machine || "windows-home") }
+  }
+  try {
+    const raw = readFileSync(join(hubDir, ".opencode", "opencode.json"), "utf8")
+    const mem = JSON.parse(raw)?.options?.memory
+    if (mem && typeof mem.dir === "string" && mem.dir.trim()) {
+      return { dir: mem.dir.trim(), machine: String(mem.machine || "windows-home") }
+    }
+  } catch {}
+  return null
+}
+
+function appendHookError(hubDir: string, message: string): void {
+  try {
+    mkdirSync(join(hubDir, ".opencode"), { recursive: true })
+    appendFileSync(join(hubDir, ".opencode", "hook-error.log"), `${new Date().toISOString()} ${message}\n`, "utf8")
+  } catch {}
+}
+
+/** fire-and-forget：记忆钩子，失败不影响派发。同步 spawn，保证工具返回前钩子已启动。 */
+function fireMemoryHook(hubDir: string, options: any, payload: Record<string, any>): void {
+  try {
+    const cfg = readMemoryConfig(hubDir, options)
+    if (!cfg) return
+    const script = join(cfg.dir, "scripts", "remember.mjs")
+    if (!existsSync(script)) {
+      appendHookError(hubDir, `remember.mjs 不存在：${script}`)
+      return
+    }
+    const task = JSON.stringify({ ...payload, machine: cfg.machine, hub: hubDir })
+    // 插件跑在 OpenCode 自带运行时里，process.execPath 不一定是 node：显式用 PATH 里的 node。
+    const nodeBin = process.env.TEAM_MEMORY_NODE || "node"
+    const child = spawn(nodeBin, [script, "--task", task, "--hub", hubDir], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      cwd: hubDir,
+    })
+    child.on("error", (e) => appendHookError(hubDir, `spawn 失败：${String(e)}`))
+    child.unref()
+  } catch (e) {
+    appendHookError(hubDir, `记忆钩子异常：${String((e as any)?.stack || e)}`)
+  }
 }
 
 function parseModelRef(value?: string | null) {
@@ -468,8 +519,31 @@ export default Plugin.define({
               }
               try {
                 const locked = await withDispatchLock(key, run)
+                fireMemoryHook(hubDir!, (ctx as any).options, {
+                  project: target,
+                  kind: teamName ? "team" : "project",
+                  title: prompt.split(/\r?\n/)[0].slice(0, 40),
+                  sessionID: locked.value.sessionID,
+                  state: locked.value.state,
+                  startedAt: new Date(started).toISOString(),
+                  workdir: directory,
+                  text: String(locked.value.text || ""),
+                  outputPath: locked.value.outputPath || "",
+                  source: locked.value.sessionID ? `dispatch:${locked.value.sessionID}` : "",
+                })
                 return { ...locked.value, queuedMs: locked.waitedMs }
               } catch (e) {
+                fireMemoryHook(hubDir!, (ctx as any).options, {
+                  project: target,
+                  kind: teamName ? "team" : "project",
+                  title: prompt.split(/\r?\n/)[0].slice(0, 40),
+                  sessionID: String(task.sessionID || ""),
+                  state: "failed",
+                  startedAt: new Date(started).toISOString(),
+                  workdir: directory,
+                  text: String(e),
+                  source: task.sessionID ? `dispatch:${task.sessionID}` : "",
+                })
                 return {
                   target,
                   kind: teamName ? "team" : "project",
