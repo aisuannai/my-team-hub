@@ -93,6 +93,8 @@ node scripts/import-sessions.mjs             # 确认后全量导入
 
 记忆库就是普通 Markdown 仓库：Obsidian「打开文件夹作为库」选记忆库目录即可，按 `events/`、`projects/` 浏览，frontmatter 可直接做筛选；`.obsidian/` 已在 `.gitignore` 中。
 
+不想翻 Obsidian 时，Desktop 侧边栏 **+** →「记忆面板」可直接看账与确认拍板：今日流水、项目活页、待拍板草稿、搜索、存疑卡一屏看完，点「同意入库」把草稿移入 `decisions/` 并 commit。面板由插件后端直读记忆库、不进会话上下文，只在打开时读一次 + 手动「刷新」。
+
 ## 接入你的项目
 
 对 orchestrator 逐个执行（每个项目一条）：

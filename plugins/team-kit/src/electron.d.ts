@@ -5,4 +5,8 @@ declare module "electron" {
       properties?: ReadonlyArray<"openDirectory" | "openFile" | "multiSelections">
     }): Promise<{ canceled: boolean; filePaths: string[] }>
   }
+  export const shell: {
+    /** Opens a file in the system default program. Resolves with an error message, or "" on success. */
+    openPath(path: string): Promise<string>
+  }
 }

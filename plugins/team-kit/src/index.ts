@@ -7,6 +7,7 @@
 //   "plugins": [{ "package": "<kit绝对路径>/plugins/team-kit", "options": { "hub": "<kit绝对路径>" } }]
 import { Plugin } from "@opencode/plugin"
 import { TeamKit } from "./rpc.js"
+import { approveDraft, overview as memoryOverview, readCard, search as memorySearch } from "./memory.js"
 import { isAbsolute, join, resolve } from "node:path"
 import { spawn } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
@@ -729,6 +730,44 @@ export default Plugin.define({
           reg.teams[t] = next
           await writeRegistry(hubDir!, reg)
           return { ok: true, model: next.model ?? null } as any
+        },
+        // —— 记忆面板：后端直读记忆库文件，不进会话上下文 ——
+        memoryOverview: async () => {
+          const cfg = readMemoryConfig(hubDir!, (ctx as any).options)
+          if (!cfg) return { configured: false, exists: false, hub: hubDir } as any
+          try {
+            const data = await memoryOverview(cfg.dir)
+            return { ...data, machine: cfg.machine, hub: hubDir } as any
+          } catch (e) {
+            return { configured: true, exists: true, dir: cfg.dir, machine: cfg.machine, hub: hubDir, error: String(e) } as any
+          }
+        },
+        memoryCard: async (input: any) => {
+          const cfg = readMemoryConfig(hubDir!, (ctx as any).options)
+          if (!cfg) return { ok: false, error: "记忆库未配置（options.memory.dir）" } as any
+          try {
+            return (await readCard(cfg.dir, String(input?.path || ""))) as any
+          } catch (e) {
+            return { ok: false, error: String(e) } as any
+          }
+        },
+        memorySearch: async (input: any) => {
+          const cfg = readMemoryConfig(hubDir!, (ctx as any).options)
+          if (!cfg) return { hits: [], error: "记忆库未配置（options.memory.dir）" } as any
+          try {
+            return (await memorySearch(cfg.dir, String(input?.query || ""), Number(input?.limit) || 5)) as any
+          } catch (e) {
+            return { hits: [], error: String(e) } as any
+          }
+        },
+        memoryApprove: async (input: any) => {
+          const cfg = readMemoryConfig(hubDir!, (ctx as any).options)
+          if (!cfg) return { ok: false, error: "记忆库未配置（options.memory.dir）" } as any
+          try {
+            return (await approveDraft(cfg.dir, String(input?.name || ""))) as any
+          } catch (e) {
+            return { ok: false, error: String(e) } as any
+          }
         },
       })
       cleanups.push(() => rpcReg.dispose())

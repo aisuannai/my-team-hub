@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createResource, createSignal, onCleanup } from "solid-js"
-import { dialog } from "electron"
+import { dialog, shell } from "electron"
 import { Schema } from "effect"
 import { ComposerPill, Ipc, MenuItem, Panel, Plugin } from "@opencode/plugin/gui"
 import { TeamKit } from "./rpc"
@@ -9,6 +9,14 @@ const PickDir = Ipc.define({
   id: "team-kit.pickdir",
   methods: {
     pick: { output: Schema.String },
+  },
+})
+
+// main 进程用系统默认程序打开文件（空态里链到 INSTALL 说明用）
+const OpenPath = Ipc.define({
+  id: "team-kit.openpath",
+  methods: {
+    open: { input: Schema.String, output: Schema.Boolean },
   },
 })
 
@@ -97,6 +105,31 @@ export default Plugin.define({
       region: "side",
       list: () => [tab],
       render: (props) => <TeamView client={ctx.client} getSession={() => props.session} />,
+    })
+
+    // 记忆面板：与 Team 面板并列的独立页签。只「打开时初载 + 手动刷新」，无任何自动刷新。
+    const memTab = {
+      id: "memory",
+      title: "记忆",
+      closable: "compact" as const,
+      fallback: false,
+    }
+    const openMemory = () => {
+      const session = ctx.sessions.current() ?? ctx.sessions.list()[0]
+      if (session) ctx.layout.open(`${ctx.id}:memory`, session, { tab: "select" })
+    }
+    ctx.add(MenuItem, () => ({
+      menu: "session.panel" as const,
+      id: "memory",
+      title: "记忆面板",
+      icon: "brain" as const,
+      run: openMemory,
+    }))
+    ctx.add(Panel, {
+      id: "memory",
+      region: "side",
+      list: () => [memTab],
+      render: () => <MemoryView client={ctx.client} />,
     })
 
     // 作曲框上方的团队药丸
@@ -901,6 +934,668 @@ export default Plugin.define({
         </div>
       )
     }
+
+    // ——————————————————————————————————————————————————————————————
+    // 记忆面板：后端直读记忆库（不进展会上下文），只「初载 + 手动刷新」。
+    // 全面板唯一写操作 = 拍板「同意入库」。
+    // ——————————————————————————————————————————————————————————————
+    function MemoryView(props: { client: any }) {
+      const load = async () => {
+        try {
+          const r = await props.client.rpc(TeamKit).memoryOverview({})
+          setFetchedAt(new Date().toLocaleTimeString())
+          return r
+        } catch (e) {
+          return { configured: true, exists: true, error: errText(e) }
+        }
+      }
+      const [refreshing, setRefreshing] = createSignal(false)
+      const [fetchedAt, setFetchedAt] = createSignal("")
+      const [data, { refetch }] = createResource(load)
+      const [detail, setDetail] = createSignal<any>(null)
+      const [busy, setBusy] = createSignal("")
+      const [notice, setNotice] = createSignal<any>(null)
+      const [approved, setApproved] = createSignal<string[]>([])
+      const [deferred, setDeferred] = createSignal<string[]>([])
+      const [query, setQuery] = createSignal("")
+      const [searching, setSearching] = createSignal(false)
+      const [results, setResults] = createSignal<any>(null)
+
+      // 唯一会重新读库的入口：手动刷新按钮（打开页签时的初载由 createResource 完成）
+      const refresh = async () => {
+        if (refreshing()) return
+        setRefreshing(true)
+        try {
+          setNotice(null)
+          setApproved([])
+          setDeferred([])
+          setResults(null)
+          await refetch()
+        } finally {
+          setRefreshing(false)
+        }
+      }
+
+      const openCard = async (path: string, fallbackTitle?: string) => {
+        setDetail({ title: fallbackTitle || "读取中…", text: "", meta: null, loading: true })
+        try {
+          const r = await props.client.rpc(TeamKit).memoryCard({ path })
+          if (r?.ok) {
+            setDetail({ title: r.title || fallbackTitle || path, text: r.body || "", meta: r.meta || null, loading: false })
+          } else {
+            setDetail({ title: fallbackTitle || "读取失败", text: r?.error || "读取失败", meta: null, loading: false })
+          }
+        } catch (e) {
+          setDetail({ title: fallbackTitle || "读取失败", text: errText(e), meta: null, loading: false })
+        }
+      }
+
+      const approve = async (name: string) => {
+        if (busy()) return
+        setBusy(name)
+        setNotice(null)
+        try {
+          const r = await props.client.rpc(TeamKit).memoryApprove({ name })
+          if (r?.ok) {
+            setApproved([...approved(), name])
+            setNotice({ kind: "ok", text: `✓ 已入库：${r.to || name} · commit ${r.commit || "(未取到 hash)"}` })
+          } else {
+            setNotice({ kind: "error", text: `✗ 入库失败：${r?.error || "未知错误"}` })
+          }
+        } catch (e) {
+          setNotice({ kind: "error", text: `✗ 入库失败：${errText(e)}` })
+        } finally {
+          setBusy("")
+        }
+      }
+
+      const defer = (name: string) => {
+        if (!deferred().includes(name)) setDeferred([...deferred(), name])
+      }
+
+      const runSearch = async () => {
+        const q = query().trim()
+        if (!q || searching()) return
+        setSearching(true)
+        try {
+          const r = await props.client.rpc(TeamKit).memorySearch({ query: q, limit: 5 })
+          setResults(r)
+        } catch (e) {
+          setResults({ hits: [], error: errText(e) })
+        } finally {
+          setSearching(false)
+        }
+      }
+
+      const openInstall = async () => {
+        try {
+          const hub = String(d()?.hub || "").replace(/[\\/]+$/, "")
+          if (!hub) return
+          await ctx.main(OpenPath).open(`${hub}/INSTALL.md`)
+        } catch {}
+      }
+
+      const d = () => data() ?? ({} as any)
+      const rows = () => d().todayRows ?? []
+      const counts = () => d().todayCounts ?? { total: 0, succeeded: 0, failed: 0, suspect: 0 }
+      const projectList = () => d().projects ?? []
+      const draftList = () => (d().drafts ?? []).filter((x: any) => !approved().includes(x.name))
+      const suspectList = () => d().suspect ?? []
+
+      const stateText = (s: string) =>
+        s === "succeeded"
+          ? "成"
+          : s === "failed"
+            ? "败"
+            : s === "partial"
+              ? "部分"
+              : s === "timeout"
+                ? "超时"
+                : s === "unverified"
+                  ? "存疑"
+                  : s || "?"
+      const stateColor = (s: string) =>
+        s === "succeeded" ? UI.success : s === "failed" ? UI.danger : UI.warning
+
+      const SectionTitle = (p: { title: string; count?: number | string; hint?: string }) => (
+        <div style={{ display: "flex", "align-items": "baseline", gap: "6px", "margin-top": "2px" }}>
+          <span style={{ "font-size": "11px", "font-weight": "600", color: UI.muted }}>{p.title}</span>
+          <Show when={p.count !== undefined}>
+            <span style={{ "font-size": "10px", color: UI.faint }}>{p.count}</span>
+          </Show>
+          <Show when={p.hint}>
+            <span style={{ "font-size": "10px", color: UI.faint }}>· {p.hint}</span>
+          </Show>
+        </div>
+      )
+
+      const Empty = (p: { text: string }) => (
+        <div
+          style={{
+            border: `1px dashed ${UI.borderMuted}`,
+            "border-radius": "8px",
+            padding: "10px",
+            "font-size": "11px",
+            color: UI.faint,
+            "text-align": "center",
+            "line-height": "1.6",
+          }}
+        >
+          {p.text}
+        </div>
+      )
+
+      const LinkRow = (p: { title: string; meta: string; excerpt?: string; path: string }) => (
+        <button
+          type="button"
+          onClick={() => void openCard(p.path, p.title)}
+          title={p.path}
+          style={{
+            display: "flex",
+            "flex-direction": "column",
+            gap: "2px",
+            "align-items": "stretch",
+            "text-align": "left",
+            cursor: "pointer",
+            border: `1px solid ${UI.borderMuted}`,
+            "border-radius": "8px",
+            background: "transparent",
+            color: UI.base,
+            padding: "6px 8px",
+            "font-size": "11px",
+          }}
+        >
+          <span style={{ "font-weight": "600", "line-height": "1.4" }}>{p.title}</span>
+          <span style={{ "font-size": "10px", color: UI.faint }}>{p.meta}</span>
+          <Show when={p.excerpt}>
+            <span style={{ "font-size": "10px", color: UI.muted, "line-height": "1.5" }}>{p.excerpt}</span>
+          </Show>
+        </button>
+      )
+
+      return (
+        <div
+          style={{
+            position: "relative",
+            padding: "12px 12px 0",
+            "font-size": "12px",
+            "font-family": UI.font,
+            color: UI.base,
+            "background-color": "var(--v2-background-bg-base, transparent)",
+            height: "100%",
+            "box-sizing": "border-box",
+            overflow: "hidden",
+            display: "flex",
+            "flex-direction": "column",
+          }}
+        >
+          <header style={{ display: "flex", "align-items": "center", gap: "8px", "padding-bottom": "10px" }}>
+            <div style={{ display: "flex", "flex-direction": "column", gap: "2px", flex: "1", "min-width": "0" }}>
+              <strong style={{ "font-size": "13px", "font-weight": "600", "letter-spacing": "0.01em" }}>记忆</strong>
+              <span
+                style={{ "font-size": "10px", color: UI.faint, overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}
+                title={d().dir || ""}
+              >
+                {refreshing() ? "正在读账本…" : fetchedAt() ? `更新于 ${fetchedAt()}` : "团队记忆账本"}
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="memory-refresh"
+              style={{ ...btn, opacity: refreshing() ? "0.6" : "1", "min-width": "64px" }}
+              disabled={refreshing()}
+              aria-busy={refreshing()}
+              onClick={() => void refresh()}
+            >
+              {refreshing() ? "刷新中…" : "刷新"}
+            </button>
+          </header>
+
+          <div
+            style={{
+              flex: "1",
+              "min-height": "0",
+              "overflow-y": "auto",
+              "overscroll-behavior": "contain",
+              "scrollbar-width": "thin",
+              "scrollbar-color": "var(--v2-border-border-strong, rgba(128,128,128,0.5)) transparent",
+              display: "flex",
+              "flex-direction": "column",
+              gap: "10px",
+              "padding-bottom": "14px",
+            }}
+          >
+            <Show when={d().error}>
+              <div
+                style={{
+                  border: `1px solid ${UI.danger}`,
+                  "border-radius": "8px",
+                  padding: "8px 10px",
+                  "font-size": "11px",
+                  color: UI.danger,
+                  background: "var(--v2-state-bg-danger, rgba(248,113,113,0.1))",
+                }}
+              >
+                读取记忆库失败：{String(d().error)}
+              </div>
+            </Show>
+
+            {/* 首屏加载：只读一次，不等自动轮询 */}
+            <Show when={!data() && data.loading}>
+              <div style={{ "font-size": "11px", color: UI.faint }}>正在读取账本…</div>
+            </Show>
+
+            {/* 库不存在：引导，不白屏 */}
+            <Show when={data() && (!d().configured || d().exists === false)}>
+              <div
+                style={{
+                  border: `1px solid ${UI.border}`,
+                  "border-radius": "10px",
+                  padding: "14px 12px",
+                  background: UI.layer1,
+                  display: "flex",
+                  "flex-direction": "column",
+                  gap: "8px",
+                }}
+              >
+                <strong style={{ "font-size": "12px" }}>记忆库还没就绪</strong>
+                <div style={{ "font-size": "11px", color: UI.muted, "line-height": "1.7" }}>
+                  这个页签读的是 hub 配置里 <code>options.memory.dir</code> 指向的本地 Markdown 记忆库。
+                  <Show when={d().configured === false}>
+                    <span> 当前没有配置记忆库。</span>
+                  </Show>
+                  <Show when={d().configured && d().exists === false}>
+                    <span> 当前路径不存在：{d().dir}</span>
+                  </Show>
+                </div>
+                <div style={{ "font-size": "11px", color: UI.muted }}>在 hub 目录先初始化：</div>
+                <pre
+                  style={{
+                    margin: "0",
+                    padding: "8px 10px",
+                    "border-radius": "6px",
+                    background: UI.layer2,
+                    "font-family": "var(--v2-font-family-mono, monospace)",
+                    "font-size": "11px",
+                    "white-space": "pre-wrap",
+                  }}
+                >
+                  node bin/team-init-memory.mjs
+                </pre>
+                <div style={{ "font-size": "11px", color: UI.muted, "line-height": "1.7" }}>
+                  再到 <code>.opencode/opencode.json</code> 的 <code>options.memory.dir</code> 填路径；步骤见 INSTALL.md 的「初始化团队记忆库」一节。
+                </div>
+                <div>
+                  <button type="button" style={btnPrimary} onClick={() => void openInstall()}>
+                    打开 INSTALL.md
+                  </button>
+                </div>
+              </div>
+            </Show>
+
+            <Show when={data() && d().configured && d().exists !== false}>
+              <Show when={d().empty}>
+                <div
+                  style={{
+                    border: `1px dashed ${UI.border}`,
+                    "border-radius": "8px",
+                    padding: "10px",
+                    "font-size": "11px",
+                    color: UI.muted,
+                    "text-align": "center",
+                  }}
+                >
+                  账本是空的：派一单试试，或等 23:00 史官写出第一份流水。
+                </div>
+              </Show>
+
+              {/* ① 今日流水 */}
+              <SectionTitle
+                title="今日流水"
+                count={counts().total}
+                hint={`${d().today || ""} · 来自 ${d().todayFrom === "digest" ? "digest" : "events 卡片"}`}
+              />
+              <div style={{ display: "flex", gap: "8px", "font-size": "10px", color: UI.muted }}>
+                <span>
+                  今日 <strong style={{ color: UI.base }}>{counts().total}</strong> 单
+                </span>
+                <span style={{ color: UI.success }}>成 {counts().succeeded}</span>
+                <span style={{ color: counts().failed ? UI.danger : UI.faint }}>败 {counts().failed}</span>
+                <span style={{ color: counts().suspect ? UI.warning : UI.faint }}>存疑 {counts().suspect}</span>
+              </div>
+              <Show when={rows().length} fallback={<Empty text="今天还没有落账。派一单，或等 23:00 史官写今日流水。" />}>
+                <div style={{ display: "flex", "flex-direction": "column" }}>
+                  <For each={rows()}>
+                    {(r: any) => (
+                      <div
+                        style={{
+                          display: "flex",
+                          "align-items": "baseline",
+                          gap: "6px",
+                          padding: "4px 0",
+                          "border-bottom": `1px dashed ${UI.borderMuted}`,
+                          "min-width": "0",
+                        }}
+                      >
+                        <span
+                          style={{
+                            "font-family": "var(--v2-font-family-mono, monospace)",
+                            "font-size": "10px",
+                            color: UI.faint,
+                            "flex-shrink": "0",
+                            width: "36px",
+                          }}
+                        >
+                          {r.time}
+                        </span>
+                        <span
+                          style={{
+                            "font-size": "10px",
+                            color: UI.muted,
+                            "flex-shrink": "0",
+                            "max-width": "84px",
+                            overflow: "hidden",
+                            "text-overflow": "ellipsis",
+                            "white-space": "nowrap",
+                          }}
+                          title={r.project}
+                        >
+                          {r.project}
+                        </span>
+                        <span
+                          style={{
+                            flex: "1",
+                            "min-width": "0",
+                            "font-size": "11px",
+                            overflow: "hidden",
+                            "text-overflow": "ellipsis",
+                            "white-space": "nowrap",
+                          }}
+                          title={r.text}
+                        >
+                          {r.text}
+                        </span>
+                        <span
+                          style={{
+                            "font-size": "10px",
+                            color: stateColor(r.state),
+                            "flex-shrink": "0",
+                            border: `1px solid ${stateColor(r.state)}`,
+                            "border-radius": "999px",
+                            padding: "0 6px",
+                            "line-height": "15px",
+                          }}
+                        >
+                          {stateText(r.state)}
+                        </span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
+              {/* ② 项目卡片 */}
+              <SectionTitle title="项目活页" count={projectList().length} hint="open 遗留 · 坑与注意 · 最近事件" />
+              <Show when={projectList().length} fallback={<Empty text="还没有项目活页。史官归纳第一份后会出现在这里。" />}>
+                <div style={{ display: "flex", "flex-direction": "column", gap: "6px" }}>
+                  <For each={projectList()}>
+                    {(p: any) => (
+                      <article
+                        style={{
+                          border: `1px solid ${UI.border}`,
+                          "border-radius": "10px",
+                          padding: "8px 10px",
+                          background: UI.layer1,
+                          display: "flex",
+                          "flex-direction": "column",
+                          gap: "4px",
+                        }}
+                      >
+                        <div style={{ display: "flex", "align-items": "center", gap: "6px", "min-width": "0" }}>
+                          <span
+                            title={p.status || ""}
+                            style={{
+                              width: "6px",
+                              height: "6px",
+                              "border-radius": "50%",
+                              "flex-shrink": "0",
+                              background: p.open > 0 ? UI.warning : UI.success,
+                            }}
+                          />
+                          <strong style={{ "font-size": "12px", overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
+                            {p.name}
+                          </strong>
+                          <span style={{ flex: "1" }} />
+                          <button type="button" style={btnSubtle} onClick={() => void openCard(p.path, `${p.name} · 活页`)}>
+                            看全文
+                          </button>
+                        </div>
+                        <div style={{ display: "flex", gap: "8px", "font-size": "10px", color: UI.muted }}>
+                          <span style={{ color: p.open ? UI.warning : UI.faint }}>open {p.open}</span>
+                          <span style={{ color: UI.faint }}>坑 {p.pits}</span>
+                          <span style={{ color: UI.faint }}>最近 {p.lastEvent || p.updated || "—"}</span>
+                        </div>
+                        <Show when={p.goal}>
+                          <div style={{ "font-size": "10px", color: UI.muted, "line-height": "1.5" }}>{p.goal}</div>
+                        </Show>
+                      </article>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
+              {/* ③ 拍板待办（唯一写操作） */}
+              <SectionTitle title="拍板待办" count={draftList().length} hint="同意即移入 decisions/ 并 commit" />
+              <Show
+                when={draftList().length}
+                fallback={<Empty text="没有待拍板的。史官出草稿后会出现在这里。" />}
+              >
+                <div style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
+                  <For each={draftList()}>
+                    {(x: any) => (
+                      <article
+                        style={{
+                          border: `1px solid ${UI.border}`,
+                          "border-radius": "10px",
+                          padding: "9px 10px",
+                          background: UI.layer1,
+                          display: "flex",
+                          "flex-direction": "column",
+                          gap: "5px",
+                        }}
+                      >
+                        <strong style={{ "font-size": "12px", "line-height": "1.4" }}>{x.title}</strong>
+                        <div style={{ "font-size": "10px", color: UI.faint }}>
+                          {[x.date, x.project, x.status].filter(Boolean).join(" · ")}
+                        </div>
+                        <For each={x.points}>
+                          {(point: string) => (
+                            <div style={{ "font-size": "10px", color: UI.muted, "line-height": "1.55", "padding-left": "8px" }}>
+                              · {point}
+                            </div>
+                          )}
+                        </For>
+                        <div style={{ display: "flex", gap: "6px", "justify-content": "flex-end", "padding-top": "2px" }}>
+                          <Show
+                            when={!deferred().includes(x.name)}
+                            fallback={<span style={{ "font-size": "10px", color: UI.faint }}>已放着（刷新可恢复）</span>}
+                          >
+                            <button type="button" style={btnSubtle} data-testid={`memory-defer-${x.name}`} onClick={() => defer(x.name)}>
+                              先放着
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`memory-approve-${x.name}`}
+                              style={{ ...btnPrimary, opacity: busy() === x.name ? "0.6" : "1" }}
+                              disabled={busy() === x.name}
+                              onClick={() => void approve(x.name)}
+                            >
+                              {busy() === x.name ? "入库中…" : "同意入库"}
+                            </button>
+                          </Show>
+                        </div>
+                      </article>
+                    )}
+                  </For>
+                </div>
+              </Show>
+              <Show when={notice()}>
+                <div
+                  style={{
+                    "font-size": "11px",
+                    color: notice()?.kind === "ok" ? UI.success : UI.danger,
+                    "line-height": "1.5",
+                    "word-break": "break-all",
+                  }}
+                >
+                  {notice()?.text}
+                </div>
+              </Show>
+
+              {/* ④ 搜索 */}
+              <SectionTitle title="搜索" hint="扫 events / projects / digest，top 5" />
+              <div style={{ display: "flex", gap: "6px" }}>
+                <input
+                  type="text"
+                  data-testid="memory-search-input"
+                  value={query()}
+                  onInput={(e) => setQuery(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void runSearch()
+                  }}
+                  placeholder="关键词，回车搜索"
+                  style={{
+                    flex: "1",
+                    "min-width": "0",
+                    background: UI.layer1,
+                    border: `1px solid ${UI.border}`,
+                    color: UI.base,
+                    "border-radius": "6px",
+                    padding: "5px 8px",
+                    "font-size": "11px",
+                    outline: "none",
+                  }}
+                />
+                <button type="button" style={btnPrimary} data-testid="memory-search-run" disabled={searching()} onClick={() => void runSearch()}>
+                  {searching() ? "搜索中…" : "搜索"}
+                </button>
+              </div>
+              <Show when={results()}>
+                <Show when={results()?.error}>
+                  <div style={{ "font-size": "11px", color: UI.danger }}>搜索失败：{results()?.error}</div>
+                </Show>
+                <Show
+                  when={(results()?.hits ?? []).length}
+                  fallback={<div style={{ "font-size": "11px", color: UI.faint }}>没有命中。换个关键词，或去掉项目限定。</div>}
+                >
+                  <div style={{ display: "flex", "flex-direction": "column", gap: "5px" }}>
+                    <div style={{ "font-size": "10px", color: UI.faint }}>
+                      扫描 {results()?.scanned ?? 0} 个文件，命中 {results()?.total ?? 0} 条
+                    </div>
+                    <For each={results()?.hits ?? []}>
+                      {(h: any) => (
+                        <LinkRow
+                          title={h.title || h.path}
+                          meta={[h.project, h.date, h.state, `分数 ${h.score}`].filter(Boolean).join(" · ")}
+                          excerpt={(h.excerpt ?? [])[0] || ""}
+                          path={h.path}
+                        />
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </Show>
+
+              {/* ⑤ 存疑区 */}
+              <SectionTitle
+                title="存疑区"
+                count={d().suspectTotal ?? suspectList().length}
+                hint="state=unverified 或 dispatch 未核验（不含 import）"
+              />
+              <Show when={suspectList().length} fallback={<Empty text="没有存疑卡，全部有据可查。" />}>
+                <div style={{ display: "flex", "flex-direction": "column", gap: "5px" }}>
+                  <For each={suspectList()}>
+                    {(s: any) => (
+                      <LinkRow
+                        title={s.title}
+                        meta={[s.project, s.date, s.state, s.reason].filter(Boolean).join(" · ")}
+                        excerpt={s.excerpt}
+                        path={s.path}
+                      />
+                    )}
+                  </For>
+                  <Show when={(d().suspectTotal ?? 0) > suspectList().length}>
+                    <div style={{ "font-size": "10px", color: UI.faint }}>
+                      只展示最近 {suspectList().length} 条，共 {d().suspectTotal} 条；更多用上面的搜索。
+                    </div>
+                  </Show>
+                </div>
+              </Show>
+            </Show>
+          </div>
+
+          {/* 卡片全文抽屉：覆盖整个面板，点关闭返回列表 */}
+          <Show when={detail()}>
+            <div
+              style={{
+                position: "absolute",
+                inset: "0",
+                "z-index": "20",
+                background: "var(--v2-background-bg-base, #1c1c1c)",
+                display: "flex",
+                "flex-direction": "column",
+              }}
+            >
+              <header
+                style={{
+                  display: "flex",
+                  "align-items": "center",
+                  gap: "8px",
+                  padding: "12px",
+                  "border-bottom": `1px solid ${UI.borderMuted}`,
+                }}
+              >
+                <div style={{ flex: "1", "min-width": "0", display: "flex", "flex-direction": "column", gap: "2px" }}>
+                  <strong
+                    style={{ "font-size": "12px", overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}
+                    title={detail().title}
+                  >
+                    {detail().title}
+                  </strong>
+                  <span
+                    style={{ "font-size": "10px", color: UI.faint, overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}
+                    title={detail()?.path || ""}
+                  >
+                    {detail()?.meta
+                      ? [detail().meta.project, detail().meta.date, detail().meta.state, detail().meta.verified === "false" ? "未核验" : ""]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : detail()?.path || ""}
+                  </span>
+                </div>
+                <button type="button" style={btn} onClick={() => setDetail(null)}>
+                  关闭
+                </button>
+              </header>
+              <div
+                style={{
+                  flex: "1",
+                  "min-height": "0",
+                  "overflow-y": "auto",
+                  padding: "4px 12px 16px",
+                  "font-size": "12px",
+                  "line-height": "1.65",
+                }}
+              >
+                <Show when={!detail()?.loading} fallback={<div style={{ "font-size": "11px", color: UI.faint }}>正在读取…</div>}>
+                  <ctx.ui.Markdown text={detail()?.text || ""} />
+                </Show>
+              </div>
+            </div>
+          </Show>
+        </div>
+      )
+    }
   },
   // Electron main 进程：原生目录选择框
   main(ctx) {
@@ -908,6 +1603,16 @@ export default Plugin.define({
       pick: async () => {
         const result = await dialog.showOpenDialog({ properties: ["openDirectory"] })
         return result.canceled || result.filePaths.length === 0 ? "" : result.filePaths[0]
+      },
+    })
+    ctx.provide(OpenPath, {
+      open: async (path) => {
+        try {
+          const err = await shell.openPath(String(path || ""))
+          return !err
+        } catch {
+          return false
+        }
       },
     })
   },

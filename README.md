@@ -94,6 +94,10 @@ orchestrator（hub 总管，mode: primary）—— 平台不是厨房
 
 **看账**：记忆库就是普通 Markdown 仓库，用 Obsidian「打开文件夹作为库」即可按项目和时间浏览。
 
+**GUI 记忆面板**：Desktop 侧边栏 **+** →「记忆面板」（与 Team 面板并列），一屏看完五块：今日流水（当天每单一行 + 成/败/存疑计数）、项目活页（open 遗留 / 坑与注意 / 最近事件，点开看全文）、拍板待办（`inbox/drafts/` 草稿，**同意入库** = 移入 `decisions/` 并 commit，面板唯一写操作）、搜索（同 `query.mjs` 口径的 top 5）、存疑区（`state: unverified` 与 dispatch 未核验卡，排除 import）。数据由插件后端直读 `options.memory.dir`，**不进入任何会话上下文**；只在页签打开时读一次，之后点「刷新」才更新，没有定时器、可见性触发或任何自动刷新。记忆库未建或路径无效时给出初始化引导，不白屏。
+
+![记忆面板：今日流水与成/败/存疑计数](docs/memory-panel.png)
+
 **隐私红线**：`inbox/` 保存回执与对话原文，可能含业务细节。**远程库必须是 private**；`pre-commit` 密钥扫描只兜常见模式，不能替代人工检查。密码、token、API key、客户隐私一律不入库。
 
 ## 单一事实来源：team/registry.json
@@ -137,7 +141,7 @@ orchestrator（hub 总管，mode: primary）—— 平台不是厨房
 │   ├── agents/team/           # 团队头 agents —— 本机实例，不入库，用 /team/new 生成
 │   ├── commands/team/         # /team 命令组
 │   └── skills/team-ops/       # 团队操作手册（铁律 + 操作清单）
-├── plugins/team-kit/          # Desktop GUI Team 面板 + team_registry / team.dispatch 插件
+├── plugins/team-kit/          # Desktop GUI（Team 面板 + 记忆面板）+ team_registry / team.dispatch 插件
 └── team/
     ├── registry.example.json  # 空注册表模板；实际 registry.json 是本机实例，不入库
     ├── templates/             # 子项目四件套模板 + team-agent 模板
