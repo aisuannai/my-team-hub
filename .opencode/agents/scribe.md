@@ -155,6 +155,8 @@ updated: YYYY-MM-DD
 
 ## 收尾：提交并推送（每天唯一 push 点）
 
+> 工作树没有自己的改动时，**不要 commit、不要 push**，直接汇报「今日无新增」；不要造空提交。
+
 1. `git -C <库> status --short` 看自己改了什么。
 2. 逐个 `git add <改过的文件>`（包括 `events/` 里只改了 type 的卡、`inbox/drafts/` 新草稿）。
 3. commit，信息用：
