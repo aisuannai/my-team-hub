@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createResource, createSignal, onCleanup, onMount } from "solid-js"
+import { For, Show, createEffect, createResource, createSignal, onCleanup } from "solid-js"
 import { dialog } from "electron"
 import { Schema } from "effect"
 import { ComposerPill, Ipc, MenuItem, Panel, Plugin } from "@opencode/plugin/gui"
@@ -181,25 +181,6 @@ export default Plugin.define({
           setRefreshing(false)
         }
       }
-
-      let lastAuto = 0
-      const autoRefresh = () => {
-        if (typeof document !== "undefined" && document.visibilityState !== "visible") return
-        if (Date.now() - lastAuto < 30_000) return
-        lastAuto = Date.now()
-        void refreshFast()
-      }
-      onMount(() => {
-        const id = setInterval(autoRefresh, 30_000)
-        const onVisible = () => {
-          if (typeof document !== "undefined" && document.visibilityState === "visible") autoRefresh()
-        }
-        if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible)
-        onCleanup(() => {
-          clearInterval(id)
-          if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible)
-        })
-      })
 
       // 初次加载完成（或任意一次刷新完成）时更新时间戳
       createEffect(() => {
