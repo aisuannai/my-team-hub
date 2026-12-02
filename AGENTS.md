@@ -18,7 +18,7 @@
 - 历史检索走 `/team/history`（`node <记忆库>/scripts/query.mjs <关键词>`，只读、零 token）；**不派 worker 翻记忆库**
 - 导入历史会话：用户说导入/补导 → 先 `node <记忆库>/scripts/import-sessions.mjs --dry-run` 出清单，确认后全量，跑完报计数；没建库先 `node bin/team-init-memory.mjs`
 - 记忆库读写纪律：`events/`、`inbox/` 只有脚本能写，任何会话不手改卡片；`projects/`、`digest/` 只由日终史官维护
-- 日终史官：每晚 23:00 自动跑；手动 `/team/digest`（加 `--backfill` 一次性消化历史卡）；史官只出草稿，不转正
+- 日终史官：每晚 23:00 自动跑；手动 `/team/digest`（加 `--backfill` 一次性消化历史卡）；史官只出草稿，不转正（automation 挂在锚点会话 `my-team-memory scribe anchor` 上，勿删）
 - 拍板转正：用户对 `inbox/drafts/` 某草稿说「可以/入库」→ 将该文件移入 `decisions/` 并 commit
 
 ## 团队与项目
