@@ -119,8 +119,10 @@ function fromStatus(statusPath, hub) {
     workdir: String(st.workdir || ""),
     kind: st.mode === "team" ? "team" : "project",
     exitCode: st.exitCode ?? null,
+    agent: String(st.agent || ""),
     hub,
     receipt,
+    recall: st.recall && typeof st.recall === "object" ? st.recall : {},
     source: st.sessionID ? `dispatch:${st.sessionID}` : `script:${statusPath}`,
   }
 }
@@ -142,8 +144,10 @@ function fromTask(json, hub) {
     workdir: String(t.workdir || ""),
     kind: t.kind === "team" ? "team" : "project",
     exitCode: t.exitCode ?? null,
+    agent: String(t.agent || ""),
     hub: t.hub || hub,
     receipt: clipBytes(receipt),
+    recall: t.recall && typeof t.recall === "object" ? t.recall : {},
     source: String(t.source || (sessionID ? `dispatch:${sessionID}` : `script:task:${Date.now()}`)),
   }
 }
@@ -256,6 +260,38 @@ function writeEventCard(payload, evidence, id, now) {
   return body
 }
 
+/** 召回统计：一行一张被带上的卡，供面板「被带过 N 次」展示。失败绝不影响记账。 */
+function appendRecallStats(payload) {
+  try {
+    const raw = Array.isArray(payload.recall?.cards) ? payload.recall.cards : []
+    const cards = Array.from(
+      new Set(
+        raw
+          .filter((x) => typeof x === "string" && x.trim())
+          .map((x) => x.trim().replace(/\\/g, "/")),
+      ),
+    )
+    if (!cards.length) return
+    const dir = join(MEM_DIR, "stats")
+    mkdirSync(dir, { recursive: true })
+    const ts = new Date().toISOString()
+    const lines = cards.map((path) =>
+      JSON.stringify({
+        ts,
+        path,
+        project: payload.project || "",
+        kind: payload.kind || "",
+        agent: payload.agent || "",
+        state: payload.state || "",
+        source: payload.source || "",
+      }),
+    )
+    appendFileSync(join(dir, "recall-hits.jsonl"), lines.join("\n") + "\n", "utf8")
+  } catch (e) {
+    logError(payload.hub, `recall stats failed：${e?.stack || e}`)
+  }
+}
+
 function sleep(ms) {
   try {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
@@ -296,6 +332,9 @@ function main() {
     payload.machine = String(cfg.machine || "local")
 
     if (alreadyRecorded(payload.source)) process.exit(0)
+
+    // 顺手记召回统计（与事件卡同源，幂等：同一个 source 已落账就不再重复计数）
+    appendRecallStats(payload)
 
     const evidence = collectEvidence(payload)
     if (

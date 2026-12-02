@@ -29,6 +29,25 @@
 
 干了什么 / 拍板了什么 / 遗留什么 / 下次注意什么。
 
+## 史官整理三纪律（v2）
+
+日终史官处理积压卡片时，用 `scripts/scribe.mjs` 守住三条硬规矩（都可在临时目录复现，见 `scripts/scribe-selftest.mjs`）：
+
+1. **积压分批 + 断点续跑**：`next` 取下一批，`ack` 才推进；进度落 `private/scribe-progress.json`。中途断了再跑，还是同一批，不会重复也不会漏。
+2. **单个场景文件 ≤256KB，只许变小不许变大**：`guard` 把超标的 `projects/*.md` 截到 256KB 以内，优先删最旧条目、保留较新结论；被截断过的文件之后只允许缩小。`write` 拒绝把已满额/已截断的文件变大。
+3. **按对话发生时间排序**：`next` 按卡片 frontmatter 的 `date` 升序取批；`merge` 按事件日期升序应用，晚到的旧事实不会覆盖较新结论。
+
+```sh
+node scripts/scribe.mjs next --size 20
+node scripts/scribe.mjs ack <batchId>
+node scripts/scribe.mjs guard projects/demo-backend.md
+node scripts/scribe.mjs merge projects/demo-backend.md --updates updates.json
+```
+
+## 每卡被带过多少次（召回统计）
+
+派单记账钩子（`remember.mjs`）落事件卡时，顺手把本次召回命中的卡路径写进 `stats/recall-hits.jsonl`，一行一张卡（时间、路径、项目、派单来源）。它是派发链路的「顺手记账」，召回本身仍然只读；写失败只进 `private/hook-error.log`，不影响派单。GUI 的「记忆」页签在项目活页卡片上显示「被带过 N 次」，只读统计文件，仍遵守「打开初载 + 手动刷新」。
+
 ## L1 口径（重要）
 
 `events/` **事实只增、元数据可补**：
@@ -104,6 +123,7 @@ projects/     L2 项目活页
 decisions/    L3 拍板
 playbooks/    复盘套路
 loadouts/     装备表：派单时必带的卡
+stats/        召回统计：recall-hits.jsonl（每卡被带过的记录）
 private/      本机敏感内容，永不入库
-scripts/      remember.mjs / query.mjs / import-sessions.mjs / scan-secrets.mjs / setup.mjs
+scripts/      remember.mjs / scribe.mjs / query.mjs / import-sessions.mjs / scan-secrets.mjs / setup.mjs
 ```

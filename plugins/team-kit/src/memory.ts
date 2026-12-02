@@ -16,8 +16,50 @@ const MAX_BODY_BYTES = 48 * 1024
 const MAX_SEARCH_LIMIT = 20
 const SCAN_DIRS = ["events", "projects", "digest"]
 const SKIP_FILES = new Set(["_TEMPLATE.md", ".gitkeep", ".DS_Store"])
+const STATS_REL = "stats/recall-hits.jsonl"
+const STATS_MAX_BYTES = 8 * 1024 * 1024
 
 type Card = { fm: string; body: string }
+type HitStat = { count: number; last: string }
+
+/**
+ * 读召回统计（只读）：一行一张被带上的卡。
+ * 容忍半行/坏行；文件超过 8MB 只读最后 8MB，保证面板不会被统计文件拖慢。
+ */
+function recallHits(root: string): Map<string, HitStat> {
+  const out = new Map<string, HitStat>()
+  const full = join(root, STATS_REL)
+  let text = ""
+  try {
+    const size = statSync(full).size
+    if (size > STATS_MAX_BYTES) {
+      const buf = readFileSync(full)
+      text = buf.subarray(Math.max(0, buf.length - STATS_MAX_BYTES)).toString("utf8")
+      text = text.slice(text.indexOf("\n") + 1)
+    } else {
+      text = readFileSync(full, "utf8")
+    }
+  } catch {
+    return out
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const s = line.trim()
+    if (!s) continue
+    try {
+      const row = JSON.parse(s)
+      const path = String(row?.path || "").replace(/\\/g, "/").replace(/^\.\//, "")
+      if (!path) continue
+      const ts = String(row?.ts || "")
+      const cur = out.get(path)
+      if (!cur) out.set(path, { count: 1, last: ts })
+      else {
+        cur.count += 1
+        if (ts > cur.last) cur.last = ts
+      }
+    } catch {}
+  }
+  return out
+}
 
 function splitCard(text: string): Card {
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/)
@@ -163,7 +205,7 @@ function dayCounts(rows: any[]) {
 
 // —— ② 项目活页 ——
 
-function projectCards(root: string): any[] {
+function projectCards(root: string, hitStats: Map<string, HitStat>): any[] {
   const out: any[] = []
   const dir = join(root, "projects")
   for (const name of listFiles(dir)) {
@@ -177,7 +219,11 @@ function projectCards(root: string): any[] {
     const progress = section(body, "最近进展")
     const dates = Array.from(progress.matchAll(/(\d{4}-\d{2}-\d{2})/g)).map((m) => m[1])
     const goal = bullets(section(body, "当前目标"))[0] || ""
+    const rel = relOf(root, full)
+    const hit = hitStats.get(rel)
     out.push({
+      hits: hit?.count || 0,
+      lastHit: hit?.last || "",
       name: field(fm, "project") || name.replace(/\.md$/, ""),
       status: field(fm, "status"),
       updated: field(fm, "updated"),
@@ -262,7 +308,8 @@ export async function overview(root: string): Promise<any> {
 
   const today = localDate()
   const events = listFiles(join(root, "events")).length
-  const projectList = projectCards(root)
+  const hitStats = recallHits(root)
+  const projectList = projectCards(root, hitStats)
   const draftList = drafts(root)
   const suspect = suspectCards(root)
   const digest = digestRows(root, today)
@@ -284,6 +331,11 @@ export async function overview(root: string): Promise<any> {
     drafts: draftList,
     suspect: suspect.slice(0, 50),
     suspectTotal: suspect.length,
+    recallStats: {
+      cards: hitStats.size,
+      hits: Array.from(hitStats.values()).reduce((n, x) => n + x.count, 0),
+      updatedAt: Array.from(hitStats.values()).reduce((last, x) => (x.last > last ? x.last : last), ""),
+    },
   }
 }
 
@@ -357,6 +409,7 @@ export async function search(root: string, query: string, limit = 5): Promise<an
 
   const files: string[] = []
   for (const dir of SCAN_DIRS) walk(root, join(root, dir), files)
+  const hitStats = recallHits(root)
 
   const scored: any[] = []
   for (const full of files) {
@@ -389,9 +442,11 @@ export async function search(root: string, query: string, limit = 5): Promise<an
       if (excerpt.length >= 2) break
     }
 
+    const rel = relOf(root, full)
     scored.push({
-      path: relOf(root, full),
-      title: task || (body.match(/^#\s+(.+)$/m) || [])[1] || relOf(root, full),
+      path: rel,
+      hits: hitStats.get(rel)?.count || 0,
+      title: task || (body.match(/^#\s+(.+)$/m) || [])[1] || rel,
       project: field(fm, "project") || full.split(/[\\/]/).pop()!.replace(/\.md$/, ""),
       date: field(fm, "date"),
       state: field(fm, "state"),

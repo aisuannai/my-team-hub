@@ -41,6 +41,16 @@ permissions:
 - **日常模式**（默认）：只处理 `date` 是今天（北京时间 `YYYY-MM-DD`）的 `events/*.md` 卡片。
 - **backfill 模式**（参数含 `--backfill`，只跑这一次）：项目活页一次性消化**全部** `events/*.md`（含历史 import 卡）；`digest/` 仍然只追加**今天**的流水；`inbox/drafts/` 可补历史草稿。跑完后 automation 永远走日常模式。
 
+## 整理纪律（脚本辅助，三条硬规矩）
+
+积压多的时候不要一次把所有卡读进上下文。用记忆库自带的 `scripts/scribe.mjs` 管住三条纪律；它只做机械整理，不总结、不调模型，events/inbox 正文不读改：
+
+1. **分批 + 断点续跑**：`node <库>/scripts/scribe.mjs next --size 20` 取下一批（按卡片 `date` 升序，晚到的旧卡也不会插队）；这一批处理完再 `node <库>/scripts/scribe.mjs ack <batchId>`。中途断了，下次 `next` 还是同一批，不会重复也不会漏。进度在 `private/scribe-progress.json`。
+2. **场景文件 ≤256KB，只许变小不许变大**：每写完一个 `projects/*.md`，跑 `node <库>/scripts/scribe.mjs guard projects/<名>.md`；超标的会被截到 256KB 以内（优先删最旧条目、保留较新结论），被截断过的文件之后只允许缩小。
+3. **按对话发生时间排序**：合并新事实用 `node <库>/scripts/scribe.mjs merge projects/<名>.md --updates <updates.json>`。updates 是 `[{ key, date, text, evidence }]`，脚本按事件日期升序应用；晚到的旧事实不会覆盖较新结论。
+
+> 每晚 23:00 的 automation 和它的锚点会话都不用动：这些命令是史官在自己会话里按需调用的，不新增定时器、不改 automation 配置。
+
 ## 四件事（顺序执行）
 
 ### 1. 月度流水 `digest/<YYYY-MM>.md`

@@ -23,6 +23,8 @@
 - 记忆库读写纪律：`events/`、`inbox/` 只有脚本能写，任何会话不手改卡片；`projects/`、`digest/` 只由日终史官维护
 - 日终史官：每晚 23:00 自动跑；手动 `/team/digest`（加 `--backfill` 一次性消化历史卡）；史官只出草稿，不转正（automation 挂在锚点会话 `my-team-memory scribe anchor` 上，勿删）
 - 拍板转正：用户对 `inbox/drafts/` 某草稿说「可以/入库」→ 将该文件移入 `decisions/` 并 commit
+- 史官整理纪律（v2）：积压整理用 `<记忆库>/scripts/scribe.mjs` 分批 + 断点续跑（`next`/`ack`，进度在 `private/scribe-progress.json`）；场景文件 `projects/*.md` 单文件 ≤256KB，超标的只截不加（`guard`，截断后只许变小）；合并事实按对话发生时间升序（`merge`），晚到的旧事实不覆盖较新结论。三条都可在临时目录用 `scripts/scribe-selftest.mjs` 复现
+- 召回统计：派单记账钩子（`remember.mjs`）落账时顺手把命中的卡路径写进 `<记忆库>/stats/recall-hits.jsonl`；GUI「记忆」页签项目卡显示「被带过 N 次」。统计是派发钩子的顺手写，召回仍只读；面板只在初载 + 手动刷新时读
 
 ## 团队与项目
 

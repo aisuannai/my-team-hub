@@ -1373,6 +1373,9 @@ export default Plugin.define({
                         <div style={{ display: "flex", gap: "8px", "font-size": "10px", color: UI.muted }}>
                           <span style={{ color: p.open ? UI.warning : UI.faint }}>open {p.open}</span>
                           <span style={{ color: UI.faint }}>坑 {p.pits}</span>
+                          <span title={p.lastHit ? `最近被带过：${p.lastHit}` : "还没有被派单召回带过"} style={{ color: p.hits ? UI.base : UI.faint }}>
+                            被带过 {p.hits ?? 0} 次
+                          </span>
                           <span style={{ color: UI.faint }}>最近 {p.lastEvent || p.updated || "—"}</span>
                         </div>
                         <Show when={p.goal}>
@@ -1496,7 +1499,7 @@ export default Plugin.define({
                       {(h: any) => (
                         <LinkRow
                           title={h.title || h.path}
-                          meta={[h.project, h.date, h.state, `分数 ${h.score}`].filter(Boolean).join(" · ")}
+                          meta={[h.project, h.date, h.state, h.hits ? `被带过 ${h.hits} 次` : "", `分数 ${h.score}`].filter(Boolean).join(" · ")}
                           excerpt={(h.excerpt ?? [])[0] || ""}
                           path={h.path}
                         />

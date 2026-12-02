@@ -579,12 +579,14 @@ export default Plugin.define({
                   kind: teamName ? "team" : "project",
                   title: prompt.split(/\r?\n/)[0].slice(0, 40),
                   sessionID: locked.value.sessionID,
+                  agent,
                   state: locked.value.state,
                   startedAt: new Date(started).toISOString(),
                   workdir: directory,
                   text: String(locked.value.text || ""),
                   outputPath: locked.value.outputPath || "",
                   source: locked.value.sessionID ? `dispatch:${locked.value.sessionID}` : "",
+                  recall: recallInfo,
                 })
                 return { ...locked.value, queuedMs: locked.waitedMs }
               } catch (e) {
@@ -593,11 +595,13 @@ export default Plugin.define({
                   kind: teamName ? "team" : "project",
                   title: prompt.split(/\r?\n/)[0].slice(0, 40),
                   sessionID: String(task.sessionID || ""),
+                  agent,
                   state: "failed",
                   startedAt: new Date(started).toISOString(),
                   workdir: directory,
                   text: String(e),
                   source: task.sessionID ? `dispatch:${task.sessionID}` : "",
+                  recall: recallInfo,
                 })
                 return {
                   target,

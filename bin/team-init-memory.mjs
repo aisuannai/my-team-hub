@@ -35,10 +35,19 @@ const DIRS = [
   "loadouts",
   "private",
   "scripts",
+  "stats",
 ]
 const EMPTY_DIRS = ["inbox/archive", "inbox/drafts", "events", "digest", "decisions", "playbooks"]
 const TOP_FILES = ["README.md", ".gitignore"]
-const SCRIPT_FILES = ["remember.mjs", "query.mjs", "import-sessions.mjs", "scan-secrets.mjs", "setup.mjs"]
+const SCRIPT_FILES = [
+  "remember.mjs",
+  "query.mjs",
+  "import-sessions.mjs",
+  "scan-secrets.mjs",
+  "setup.mjs",
+  "scribe.mjs",
+  "scribe-selftest.mjs",
+]
 const PROJECT_FILES = ["_TEMPLATE.md"]
 const LOADOUT_FILES = ["_TEMPLATE.md"]
 
