@@ -19,6 +19,7 @@
 | `digest/` | 只有日终史官维护 | L2 月度时间线 |
 | `decisions/` | 史官起草后经主人确认才转正 | L3 拍板 |
 | `playbooks/` | 复盘时人工整理 | 套路与经验 |
+| `loadouts/` | 人工整理 | 装备表：派单时必带的卡（一 bot/项目一个 md） |
 
 - `decisions/`：史官起草的草稿先放 `inbox/drafts/`，**主人一句「可以」确认后才转正入库**。
 - `verified` 翻牌：对账后改（本阶段未接）。
@@ -66,6 +67,18 @@ node scripts/query.mjs <关键词...> [--project <项目名>] [--limit 5]
 
 扫 `events/` + `projects/` + `digest/`，按命中度返回 top 5、文件路径与命中行摘录。只读、无副作用。hub 里对应命令是 `/team/history`。
 
+## 派单自动带记忆（装备表）
+
+两个派发出口（`bin/team-dispatch.mjs` 与 `team.dispatch`）会在简报末尾附一段「【记忆提醒】」：最多 3 张卡、合计 ≤500 字、召回 ≤2 秒，失败或超时静默跳过，不影响派单。召回范围是 `loadouts/` + `decisions/` + `playbooks/` 标题 + 目标项目活页的「坑与注意」+ 最近 7 天 `events/`；`inbox/`（含 drafts）永不召回。
+
+`loadouts/` 里的 md 按文件名（bot 名或项目名）匹配派单目标，一行一条必带卡：
+
+```md
+- `projects/demo-backend.md` — 改后端前必看项目活页的坑与注意
+```
+
+装备表优先于关键词命中；没写装备表时，纯靠任务描述关键词命中。格式见 `loadouts/_TEMPLATE.md`。
+
 ## 冷导入历史会话（可选）
 
 ```sh
@@ -88,6 +101,7 @@ digest/       L2 月度时间线
 projects/     L2 项目活页
 decisions/    L3 拍板
 playbooks/    复盘套路
+loadouts/     装备表：派单时必带的卡
 private/      本机敏感内容，永不入库
 scripts/      remember.mjs / query.mjs / import-sessions.mjs / scan-secrets.mjs / setup.mjs
 ```

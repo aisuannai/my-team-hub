@@ -32,6 +32,7 @@ const DIRS = [
   "projects",
   "decisions",
   "playbooks",
+  "loadouts",
   "private",
   "scripts",
 ]
@@ -39,6 +40,7 @@ const EMPTY_DIRS = ["inbox/archive", "inbox/drafts", "events", "digest", "decisi
 const TOP_FILES = ["README.md", ".gitignore"]
 const SCRIPT_FILES = ["remember.mjs", "query.mjs", "import-sessions.mjs", "scan-secrets.mjs", "setup.mjs"]
 const PROJECT_FILES = ["_TEMPLATE.md"]
+const LOADOUT_FILES = ["_TEMPLATE.md"]
 
 const HELP = `用法: node bin/team-init-memory.mjs [--dir <路径>] [--repair]
 
@@ -87,6 +89,9 @@ function listMissing(target) {
   }
   for (const f of PROJECT_FILES) {
     if (!existsSync(join(target, "projects", f))) missing.push(`projects/${f}`)
+  }
+  for (const f of LOADOUT_FILES) {
+    if (!existsSync(join(target, "loadouts", f))) missing.push(`loadouts/${f}`)
   }
   return missing
 }
@@ -211,6 +216,9 @@ function main() {
   }
   for (const f of PROJECT_FILES) {
     if (copyInto(join(TEMPLATE_DIR, "projects", f), join(target, "projects", f))) copied += 1
+  }
+  for (const f of LOADOUT_FILES) {
+    if (copyInto(join(TEMPLATE_DIR, "loadouts", f), join(target, "loadouts", f))) copied += 1
   }
 
   // 3) git + 钩子

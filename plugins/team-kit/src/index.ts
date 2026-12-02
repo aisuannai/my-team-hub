@@ -8,6 +8,7 @@
 import { Plugin } from "@opencode/plugin"
 import { TeamKit } from "./rpc.js"
 import { approveDraft, overview as memoryOverview, readCard, search as memorySearch } from "./memory.js"
+import { buildRecallBlock } from "./recall.mjs"
 import { isAbsolute, join, resolve } from "node:path"
 import { spawn } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
@@ -105,18 +106,35 @@ async function spoolDispatchText(dir: string, target: string, sessionID: string,
   return path
 }
 
-/** 机器本地的记忆库配置：插件 options.memory > hub .opencode/opencode.json 的 options.memory。 */
-function readMemoryConfig(hubDir: string, options: any): { dir: string; machine: string } | null {
+/** 机器本地的记忆库配置：TEAM_MEMORY_DIR > 插件 options.memory > hub .opencode/opencode.json 的 options.memory。 */
+function readMemoryConfig(
+  hubDir: string,
+  options: any,
+): { dir: string; machine: string; recall: { judge: string } } | null {
   const normalize = (dir: string) => (isAbsolute(dir) ? dir : resolve(hubDir, dir))
+  const recallOf = (src: any) => ({
+    judge: src && typeof src.judge === "string" && src.judge.trim() ? src.judge.trim() : "off",
+  })
+  const envDir = String(process.env.TEAM_MEMORY_DIR || "").trim()
+  if (envDir) return { dir: normalize(envDir), machine: "env", recall: { judge: "off" } }
   const fromOptions = options?.memory
   if (fromOptions && typeof fromOptions.dir === "string" && fromOptions.dir.trim()) {
-    return { dir: normalize(fromOptions.dir.trim()), machine: String(fromOptions.machine || "windows-home") }
+    return {
+      dir: normalize(fromOptions.dir.trim()),
+      machine: String(fromOptions.machine || "windows-home"),
+      recall: recallOf(options?.recall),
+    }
   }
   try {
     const raw = readFileSync(join(hubDir, ".opencode", "opencode.json"), "utf8")
-    const mem = JSON.parse(raw)?.options?.memory
+    const parsed = JSON.parse(raw)
+    const mem = parsed?.options?.memory
     if (mem && typeof mem.dir === "string" && mem.dir.trim()) {
-      return { dir: normalize(mem.dir.trim()), machine: String(mem.machine || "windows-home") }
+      return {
+        dir: normalize(mem.dir.trim()),
+        machine: String(mem.machine || "windows-home"),
+        recall: recallOf(parsed?.options?.recall),
+      }
     }
   } catch {}
   return null
@@ -409,6 +427,8 @@ export default Plugin.define({
             )
             const globalTimeout = Math.max(0, Math.min(86_400_000, Number(a.timeoutMs) || 0))
             const startedAll = Date.now()
+            // 记忆库配置每批读一次；召回在插件进程内完成，不进 hub 会话上下文。
+            const memoryCfg = readMemoryConfig(hubDir!, (ctx as any).options)
 
             const results = await mapLimit(tasks, concurrency, async (task: any) => {
               const started = Date.now()
@@ -445,6 +465,30 @@ export default Plugin.define({
                 prompt += "\n\n只输出一个合法 JSON 对象，不要 Markdown 代码围栏，不要解释。"
               } else if (task.format === "patch") {
                 prompt += "\n\n只输出 unified diff（从 ---/+++ 或 diff --git 开始），不要 Markdown 代码围栏，不要修改文件。"
+              }
+              // 装备式召回：在派单简报末尾附记忆提醒；失败/超时静默跳过，不影响派发。
+              let recallInfo: { cards: string[]; elapsedMs: number; degraded: string[] } = {
+                cards: [],
+                elapsedMs: 0,
+                degraded: [],
+              }
+              if (memoryCfg) {
+                try {
+                  const rec = buildRecallBlock(memoryCfg.dir, {
+                    project: target,
+                    bot: agent,
+                    text: String(task.prompt || ""),
+                    judge: memoryCfg.recall.judge,
+                  })
+                  if (rec.markdown) prompt += `\n\n${rec.markdown}`
+                  recallInfo = {
+                    cards: rec.cards.map((c) => c.path),
+                    elapsedMs: rec.elapsedMs,
+                    degraded: rec.degraded,
+                  }
+                } catch (e) {
+                  appendHookError(hubDir!, `召回异常：${String((e as any)?.stack || e)}`)
+                }
               }
               const timeoutMs = Math.max(0, Math.min(86_400_000, Number(task.timeoutMs ?? globalTimeout) || 0))
               const key = `${teamName ? "team" : "project"}:${target}`
@@ -516,6 +560,7 @@ export default Plugin.define({
                   elapsedMs: Date.now() - started,
                   textBytes,
                   ...(outputPath ? { outputPath, truncated: true } : {}),
+                  recall: recallInfo,
                   text,
                 }
               }
@@ -554,6 +599,7 @@ export default Plugin.define({
                   state: "failed",
                   elapsedMs: Date.now() - started,
                   queuedMs: 0,
+                  recall: recallInfo,
                   error: String(e),
                 }
               }

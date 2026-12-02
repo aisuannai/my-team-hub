@@ -15,6 +15,7 @@
 - 高危操作（删除文件、git push、安装依赖）先经用户确认再执行
 - 团队注册表是单一事实来源：`team/registry.json`（由 team-kit 插件自动注入每个会话上下文；变更用 `team_registry` 工具，不要手改）
 - 记忆库钩子：每单结束自动落账到 `options.memory.dir`（缺省同级 `../my-team-memory`），派发逻辑不感知。**`.opencode/opencode.json` 的 `options.memory` 字段按机器本地改**：`dir` 是记忆库路径（可写相对 hub 的路径），`machine` 是机器名；换机器时改这里，钩子失败只写 `.opencode/hook-error.log`，绝不影响派发
+- 派单自动带记忆：两个出口（`bin/team-dispatch.mjs` 与 `team.dispatch`）派单前共用一个召回模块，在进程内读 `loadouts/`、`decisions/`、`playbooks/` 标题、目标项目活页的「坑与注意」、最近 7 天 `events/`，把最多 3 张卡 / 500 字的「记忆提醒」附在简报末尾；`inbox/`（含 drafts）永不召回；超时或异常静默跳过，派发不依赖它。装备表格式见记忆库 `loadouts/_TEMPLATE.md`
 - 历史检索走 `/team/history`（`node <记忆库>/scripts/query.mjs <关键词>`，只读、零 token）；**不派 worker 翻记忆库**
 - 导入历史会话：用户说导入/补导 → 先 `node <记忆库>/scripts/import-sessions.mjs --dry-run` 出清单，确认后全量，跑完报计数；没建库先 `node bin/team-init-memory.mjs`
 - 记忆库读写纪律：`events/`、`inbox/` 只有脚本能写，任何会话不手改卡片；`projects/`、`digest/` 只由日终史官维护
