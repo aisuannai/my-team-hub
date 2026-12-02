@@ -138,6 +138,8 @@ cd <你的目录> && git pull
 
 OpenCode 会热加载配置变化；若插件逻辑有变，重启一次 `opencode service restart` 即可。
 
+> 升级提示：已有记忆库可跑 `node bin/team-init-memory.mjs --dir <记忆库路径> --repair` 补齐新增脚本（如 `query.mjs`），只补缺失文件，不覆盖已有卡片。
+
 ## Windows 派发器（v1.1）
 
 - 派发统一用 `node bin/team-dispatch.mjs <项目|团队> <任务文件>`，不再依赖 bash / setsid / python3；Windows、macOS、Linux 通用（Node ≥ 20）。
