@@ -9,6 +9,7 @@ import { Plugin } from "@opencode/plugin"
 import { TeamKit } from "./rpc.js"
 import { approveDraft, overview as memoryOverview, readCard, search as memorySearch } from "./memory.js"
 import { buildRecallBlock } from "./recall.mjs"
+import { describeSessionFailure } from "./dispatch-error.mjs"
 import { isAbsolute, join, resolve } from "node:path"
 import { spawn } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
@@ -546,6 +547,7 @@ export default Plugin.define({
                   outputPath = await spoolDispatchText(localDir, target, sessionID, text)
                   text = text.slice(0, DISPATCH_PREVIEW_CHARS)
                 }
+                const state = timedOut ? "timeout" : ((idle as any)?.outcome ?? "unknown")
                 return {
                   target,
                   kind: teamName ? "team" : "project",
@@ -554,9 +556,10 @@ export default Plugin.define({
                   model,
                   resumed: Boolean(task.sessionID),
                   format: task.format || "text",
-                  state: timedOut ? "timeout" : ((idle as any)?.outcome ?? "unknown"),
+                  state,
                   timedOut,
                   ...(timedOut ? { interrupted } : {}),
+                  ...(state === "failed" ? { error: describeSessionFailure(messages, idle) } : {}),
                   ...(timeoutMs ? { timeoutMs } : {}),
                   elapsedMs: Date.now() - started,
                   textBytes,
