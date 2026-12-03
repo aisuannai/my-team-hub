@@ -41,7 +41,7 @@ permissions:
 
 ## 派发 worker 的方法
 
-**首选：插件工具 `team.dispatch`**（进程内开 session，可并发，结果直接是结构化摘要）。用 `execute` 工具调用 Code Mode 工具：
+**首选：插件工具 `team.dispatch`**（进程内开 session，可并发，结果直接是结构化摘要）。用 `execute` 工具调用 Code Mode 工具，**长任务一律 `wait: false` 异步派发**：
 
 ```js
 const r = await tools.team.dispatch({
@@ -50,13 +50,15 @@ const r = await tools.team.dispatch({
     { project: "demo-frontend", prompt: "<...>", format: "patch" },
   ],
   concurrency: 2,
+  wait: false,
 })
 ```
 
-- 插件按注册表在项目目录开独立 session，返回每个任务的 `target / sessionID / state / elapsedMs / text`
+- 插件按注册表在项目目录开独立 session；`wait: false` **立即回执**（`state: "dispatched"` + sessionID），worker 后台跑，完成后报告**自动作为合成消息回到本会话**——回执到了再并入汇报，期间不要在前台死等
+- `wait: true`（默认）前台等全部完成，只用于预计几分钟内的小单，且**务必配 `timeoutMs`** 防挂死
 - 任务包必须自包含；`format: "json"` 要求 worker 只回合法 JSON，`format: "patch"` 要求只回 unified diff（**不落盘**，由你校验后再决定怎么用）
 - 续聊：把上一单返回的 `sessionID` 传回 `tasks[].sessionID`，不要整单重开
-- 并发默认 2、上限 8；**同项目任务会自动排队**（插件级互斥），需要并行就开 worktree 隔离
+- 并发默认 2、上限 8；**同项目任务会自动排队**（创建互斥 + 异步运行期串行），需要并行就开 worktree 隔离
 - 模型/agent 默认取注册表；需要时用 `tasks[].agent` / `tasks[].model` 覆盖
 - **只把返回的摘要并入你的汇报，不要转述 worker 原文**
 

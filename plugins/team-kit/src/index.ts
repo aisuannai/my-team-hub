@@ -98,6 +98,28 @@ async function withDispatchLock<T>(key: string, fn: () => Promise<T>): Promise<{
   }
 }
 
+// 异步派发（wait:false）：同 key 子会话「运行期」串行链。回执不等运行期，由后台链收账：
+// 等子会话完成 → 记忆钩子 → 结果作为合成消息推回派发会话。链挂在插件进程内，
+// 服务重启会丢链（回执里带 sessionID，可手动续聊收取）。
+const dispatchWatchers = new Map<string, Promise<void>>()
+
+async function chainWatcher(key: string, fn: () => Promise<void>): Promise<void> {
+  const prev = (dispatchWatchers.get(key) ?? Promise.resolve()).catch(() => {})
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const tail = prev.then(() => gate)
+  dispatchWatchers.set(key, tail)
+  await prev
+  try {
+    await fn()
+  } finally {
+    release()
+    if (dispatchWatchers.get(key) === tail) dispatchWatchers.delete(key)
+  }
+}
+
 async function spoolDispatchText(dir: string, target: string, sessionID: string, text: string): Promise<string> {
   const outDir = join(dir, "team", "dispatch-out")
   await mkdir(outDir, { recursive: true })
@@ -385,7 +407,7 @@ export default Plugin.define({
         editor.add({
           name: "dispatch",
           description:
-            "进程内并发派发：按注册表给每个项目/团队开独立 session（location.directory）。同一项目/团队的任务自动排队（防同工作树冲突）；支持单任务 timeoutMs 超时中断、超过 4KB 的结果落盘（回执只带路径+200 字摘要）、sessionID 续聊、json/patch 交接。默认并发 2，上限 8。",
+            "进程内并发派发：按注册表给每个项目/团队开独立 session（location.directory）。同一项目/团队的任务自动排队（防同工作树冲突）；支持单任务 timeoutMs 超时中断、超过 4KB 的结果落盘（回执只带路径+200 字摘要）、sessionID 续聊、json/patch 交接。默认并发 2，上限 8。默认前台等全部完成（wait:true）；传 wait:false 立即回执（state=dispatched），子会话后台串行运行，完成后结果自动作为合成消息推回本会话（含 sessionID，可续聊）——长任务一律用它，别在前台死等。",
           options: { namespace: "team", codemode: true },
           input: {
             type: "object",
@@ -411,12 +433,18 @@ export default Plugin.define({
               },
               concurrency: { type: "number", description: "并发数，默认 2，最大 8" },
               timeoutMs: { type: "number", description: "所有任务的默认超时毫秒数；单任务 timeoutMs 优先，0/省略表示不限" },
+              wait: {
+                type: "boolean",
+                description:
+                  "true（默认）前台等全部子会话完成再返回；false 立即回执（state=dispatched），子会话后台串行运行，完成后结果作为合成消息自动推回本会话（含 sessionID，可续聊）",
+              },
             },
             required: ["tasks"],
             additionalProperties: false,
           },
-          execute: async (rawInput: any) => {
+          execute: async (rawInput: any, toolCtx: any) => {
             const a = rawInput as Record<string, any>
+            const parentSessionID = String((toolCtx as any)?.sessionID || "")
             const read = await readRegistry(localDir)
             if (!read.ok) return { content: `读取注册表失败：${(read as any).error}` }
             const reg = read.value
@@ -464,6 +492,21 @@ export default Plugin.define({
                 return { target: "", kind: "unknown", state: "failed", elapsedMs: 0, error: "每个 task 需要 project 或 team" }
               }
               const modelRef = parseModelRef(model || undefined)
+              // 模型兜底：新建会话没解析到模型时拒绝创建——裸会话会回落全局默认模型，
+              // 在被地区封锁的链路上曾整批 403（RegionError）。续聊（sessionID）不需要模型。
+              if (!task.sessionID && !modelRef) {
+                return {
+                  target,
+                  kind: teamName ? "team" : "project",
+                  agent,
+                  model,
+                  state: "failed",
+                  elapsedMs: 0,
+                  error: `未解析到模型：请在注册表给 ${
+                    teamName ? `teams.${teamName}` : `projects.${projectName}`
+                  } 配 model（provider/model），或在任务里显式传 tasks[].model；已拒绝创建无模型会话`,
+                }
+              }
               let prompt = String(task.prompt || "")
               if (task.format === "json") {
                 prompt += "\n\n只输出一个合法 JSON 对象，不要 Markdown 代码围栏，不要解释。"
@@ -498,7 +541,8 @@ export default Plugin.define({
               }
               const timeoutMs = Math.max(0, Math.min(86_400_000, Number(task.timeoutMs ?? globalTimeout) || 0))
               const key = `${teamName ? "team" : "project"}:${target}`
-              const run = async () => {
+              // 建会话（或续聊已有会话）并发送任务包。
+              const spawnSession = async (): Promise<string> => {
                 let sessionID = String(task.sessionID || "")
                 if (!sessionID) {
                   const created = await ctx.session.create({
@@ -510,6 +554,11 @@ export default Plugin.define({
                   sessionID = created.id
                 }
                 await ctx.session.prompt({ sessionID, text: prompt })
+                return sessionID
+              }
+              // 收账：等子会话跑完，产出结构化结果（elapsedMs 从收账开始计）。
+              const collectResult = async (sessionID: string): Promise<any> => {
+                const collectStarted = Date.now()
                 let timedOut = false
                 let interrupted = false
                 if (timeoutMs > 0) {
@@ -565,43 +614,118 @@ export default Plugin.define({
                   ...(timedOut ? { interrupted } : {}),
                   ...(state === "failed" ? { error: describeSessionFailure(messages, idle) } : {}),
                   ...(timeoutMs ? { timeoutMs } : {}),
-                  elapsedMs: Date.now() - started,
+                  elapsedMs: Date.now() - collectStarted,
                   textBytes,
                   ...(outputPath ? { outputPath, truncated: true } : {}),
                   recall: recallInfo,
                   text,
                 }
               }
-              try {
-                const locked = await withDispatchLock(key, run)
-                fireMemoryHook(hubDir!, (ctx as any).options, {
-                  project: target,
-                  kind: teamName ? "team" : "project",
-                  title: prompt.split(/\r?\n/)[0].slice(0, 40),
-                  sessionID: locked.value.sessionID,
-                  agent,
-                  state: locked.value.state,
-                  startedAt: new Date(started).toISOString(),
-                  workdir: directory,
-                  text: String(locked.value.text || ""),
-                  outputPath: locked.value.outputPath || "",
-                  source: locked.value.sessionID ? `dispatch:${locked.value.sessionID}` : "",
-                  recall: recallInfo,
+              // 异步收账后的推送：把结果作为合成消息送回派发会话，父会话被唤醒即可转述或续聊。
+              const pushReceipt = async (sessionID: string, result: any): Promise<void> => {
+                if (!parentSessionID) return
+                const lines = [
+                  `【team-dispatch 回执】${target} ${result.state ?? "unknown"}（运行 ${Math.round(
+                    (result.elapsedMs ?? 0) / 1000,
+                  )}s）`,
+                  `sessionID: ${sessionID}`,
+                ]
+                if (result.outputPath) lines.push(`全文落盘: ${result.outputPath}`)
+                lines.push("", result.error ? `失败原因：${result.error}` : result.text || "（无文本输出）")
+                await ctx.session.synthetic({
+                  sessionID: parentSessionID,
+                  text: lines.join("\n"),
+                  description: `team-dispatch 回执：${target} ${result.state ?? ""}`,
                 })
-                return { ...locked.value, queuedMs: locked.waitedMs }
+              }
+              // 记忆钩子载荷（完成/失败共用形状）。
+              const hookPayload = (extra: Record<string, any>) => ({
+                project: target,
+                kind: teamName ? "team" : "project",
+                title: prompt.split(/\r?\n/)[0].slice(0, 40),
+                startedAt: new Date(started).toISOString(),
+                workdir: directory,
+                recall: recallInfo,
+                ...extra,
+              })
+              const waitMode = a.wait !== false
+              try {
+                if (waitMode) {
+                  const locked = await withDispatchLock(key, async () => {
+                    const sessionID = await spawnSession()
+                    return collectResult(sessionID)
+                  })
+                  fireMemoryHook(hubDir!, (ctx as any).options, {
+                    ...hookPayload({
+                      sessionID: locked.value.sessionID,
+                      agent,
+                      state: locked.value.state,
+                      text: String(locked.value.text || ""),
+                      outputPath: locked.value.outputPath || "",
+                      source: locked.value.sessionID ? `dispatch:${locked.value.sessionID}` : "",
+                    }),
+                  })
+                  return { ...locked.value, queuedMs: locked.waitedMs }
+                }
+                // 异步：会话建好即回执；运行期进后台串行链（同 key 互斥），完成后推回本会话。
+                const locked = await withDispatchLock(key, spawnSession)
+                const sessionID = locked.value
+                void chainWatcher(key, async () => {
+                  try {
+                    const result = await collectResult(sessionID)
+                    fireMemoryHook(hubDir!, (ctx as any).options, {
+                      ...hookPayload({
+                        sessionID,
+                        agent,
+                        state: result.state,
+                        text: String(result.text || ""),
+                        outputPath: result.outputPath || "",
+                        source: `dispatch:${sessionID}`,
+                      }),
+                    })
+                    try {
+                      await pushReceipt(sessionID, result)
+                    } catch (e) {
+                      appendHookError(hubDir!, `回执推送失败 ${target}：${String(e)}`)
+                    }
+                  } catch (e) {
+                    appendHookError(hubDir!, `异步收账失败 ${target}：${String((e as any)?.stack || e)}`)
+                    fireMemoryHook(hubDir!, (ctx as any).options, {
+                      ...hookPayload({
+                        sessionID,
+                        agent,
+                        state: "failed",
+                        text: String(e),
+                        source: `dispatch:${sessionID}`,
+                      }),
+                    })
+                    try {
+                      await pushReceipt(sessionID, { state: "failed", elapsedMs: 0, error: String(e), text: "" })
+                    } catch {}
+                  }
+                })
+                return {
+                  target,
+                  kind: teamName ? "team" : "project",
+                  sessionID,
+                  agent,
+                  model,
+                  resumed: Boolean(task.sessionID),
+                  format: task.format || "text",
+                  state: "dispatched",
+                  queuedMs: locked.waitedMs,
+                  recall: recallInfo,
+                  note: "后台运行中；完成后回执会作为合成消息自动回到本会话（含 sessionID）。也可随时用 sessionID 续聊查询进度。",
+                }
               } catch (e) {
                 fireMemoryHook(hubDir!, (ctx as any).options, {
-                  project: target,
-                  kind: teamName ? "team" : "project",
-                  title: prompt.split(/\r?\n/)[0].slice(0, 40),
-                  sessionID: String(task.sessionID || ""),
-                  agent,
-                  state: "failed",
-                  startedAt: new Date(started).toISOString(),
-                  workdir: directory,
-                  text: String(e),
-                  source: task.sessionID ? `dispatch:${task.sessionID}` : "",
-                  recall: recallInfo,
+                  ...hookPayload({
+                    sessionID: String(task.sessionID || ""),
+                    agent,
+                    state: "failed",
+                    text: String(e),
+                    source: task.sessionID ? `dispatch:${task.sessionID}` : "",
+                  }),
                 })
                 return {
                   target,
