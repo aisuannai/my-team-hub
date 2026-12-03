@@ -15,38 +15,28 @@
  * - 只本地 commit，不 push；不碰 remember.mjs 与现有卡片。
  *
  * 用法：
- *   node scripts/import-sessions.mjs --dry-run
- *   node scripts/import-sessions.mjs --limit 3
- *   node scripts/import-sessions.mjs [--project hub] [--all] [--concurrency 2] [--hub <hub 路径>]
+ *   node scripts/import-sessions.mjs --hub /home/code/my-team-hub --dry-run
+ *   node scripts/import-sessions.mjs --hub ../my-team-hub --limit 3
+ *   node scripts/import-sessions.mjs [--hub <dir>] [--machine <名>] [--project hub] [--all] [--concurrency 2]
  *
- * 模型默认 opencode-go/glm-5.3-flash，可用 IMPORT_MODEL 环境变量覆盖。
+ * --hub 指向 hub 仓库根目录（内含 team/registry.json），优先级：
+ *   --hub 参数 > 环境变量 TEAM_HUB_DIR > Windows 旧默认值 D:\code\code\muilt_agent_manager
+ * --machine 写入卡片 machine 字段（哪台机器落的账），优先级：
+ *   --machine 参数 > hub .opencode/opencode.json 的 options.memory.machine > 本机 hostname()
  */
 import { spawn, spawnSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs"
 import { randomBytes } from "node:crypto"
+import { hostname } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const MEM_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-/** hub 定位：--hub 参数 > TEAM_MEMORY_HUB > 记忆库的上级目录（同级布局）> 当前目录。 */
-function guessHub() {
-  const i = process.argv.indexOf("--hub")
-  const fromArg = i >= 0 ? process.argv[i + 1] : ""
-  if (fromArg && !fromArg.startsWith("--")) return resolve(fromArg)
-  if (process.env.TEAM_MEMORY_HUB) return resolve(process.env.TEAM_MEMORY_HUB)
-  const parent = resolve(MEM_DIR, "..")
-  if (
-    existsSync(join(parent, ".opencode", "opencode.json")) ||
-    existsSync(join(parent, "team", "registry.json"))
-  ) {
-    return parent
-  }
-  return process.cwd()
-}
-
-const HUB_DIR = guessHub()
-/** 提炼模型：IMPORT_MODEL 环境变量可覆盖；默认沿用项目惯用的轻量模型。 */
-const DEFAULT_MODEL = process.env.IMPORT_MODEL || "opencode-go/glm-5.3-flash"
+/** hub 仓库根目录；运行时由 --hub / TEAM_HUB_DIR 覆盖（见 main）。 */
+let HUB_DIR = process.env.TEAM_HUB_DIR || "D:\\code\\code\\muilt_agent_manager"
+/** 卡片 machine 字段；运行时由 --machine / hub 配置解析（见 resolveMachine）。 */
+let MACHINE = ""
+const DEFAULT_MODEL = "opencode-go/glm-5.3-flash"
 const MAX_TRANSCRIPT_CHARS = 60000
 const MAX_INBOX_BYTES = 2 * 1024 * 1024
 const CALL_TIMEOUT_MS = 180000
@@ -74,6 +64,17 @@ function readText(path) {
   } catch {
     return ""
   }
+}
+
+/** 卡片 machine 字段：--machine > hub 配置 options.memory.machine > hostname()。 */
+function resolveMachine(args) {
+  if (typeof args.machine === "string" && args.machine.trim()) return args.machine.trim()
+  try {
+    const cfg = JSON.parse(readText(join(HUB_DIR, ".opencode", "opencode.json")))
+    const m = cfg?.options?.memory?.machine
+    if (typeof m === "string" && m.trim()) return m.trim()
+  } catch {}
+  return hostname() || "local"
 }
 
 function pad(n) {
@@ -122,6 +123,7 @@ function logError(sessionID, message) {
 function opencodeBin() {
   const candidates = [
     process.env.OPENCODE_BIN,
+    "C:\\nvm4w\\nodejs\\node_modules\\@opencode\\cli\\bin\\opencode.exe",
     join(dirname(process.execPath), "node_modules", "@opencode", "cli", "bin", "opencode.exe"),
   ].filter(Boolean)
   for (const c of candidates) {
@@ -144,7 +146,9 @@ function apiGet(path) {
     shell: OPENCODE.endsWith(".cmd"),
   })
   if (r.status !== 0) {
-    const detail = String(r.stderr || r.stdout || r.error || "").trim().slice(0, 300)
+    const detail = r.error
+      ? `${r.error.message}（cwd=${HUB_DIR}）`
+      : String(r.stderr || r.stdout || "").trim().slice(0, 300)
     throw new Error(`opencode api ${path} 失败：${detail}`)
   }
   return JSON.parse(r.stdout)
@@ -239,7 +243,7 @@ function extractModelText(logText) {
 
 function runModel(prompt) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(OPENCODE, ["run", "--model", DEFAULT_MODEL, "--format", "json", "--archived"], {
+    const child = spawn(OPENCODE, ["run", "--model", process.env.IMPORT_MODEL || DEFAULT_MODEL, "--format", "json", "--archived"], {
       cwd: MEM_DIR,
       env: process.env,
       windowsHide: true,
@@ -367,22 +371,12 @@ function yamlArray(items) {
   return `[${items.map((s) => JSON.stringify(String(s))).join(", ")}]`
 }
 
-/** 机器名：hub 配置的 options.memory.machine > 环境变量 > local。 */
-function machineName() {
-  try {
-    const cfg = JSON.parse(readText(join(HUB_DIR, ".opencode", "opencode.json")))
-    const m = cfg?.options?.memory?.machine
-    if (m) return String(m)
-  } catch {}
-  return process.env.TEAM_MEMORY_MACHINE || "local"
-}
-
 function cardBody(session, card, id, inboxRel) {
   return (
     `---\n` +
     `id: ${id}\n` +
     `date: ${session.date}\n` +
-    `machine: ${machineName()}\n` +
+    `machine: ${MACHINE}\n` +
     `project: ${slug(card.project, "unknown")}\n` +
     `task: ${yamlString(card.task)}\n` +
     `source: import:${session.id}\n` +
@@ -457,7 +451,7 @@ function loadScopes() {
   try {
     const reg = JSON.parse(readText(join(HUB_DIR, "team", "registry.json")))
     for (const [key, value] of Object.entries(reg?.projects || {})) {
-      if (value?.directory) scopes.push({ key, dir: String(value.directory).replace(/\//g, "\\") })
+      if (value?.directory) scopes.push({ key, dir: String(value.directory) })
     }
   } catch (e) {
     logError("-", `registry.json 读取失败：${e?.message || e}`)
@@ -489,6 +483,9 @@ async function pool(items, concurrency, fn) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
+  if (args.hub) HUB_DIR = resolve(String(args.hub))
+  if (!existsSync(HUB_DIR)) throw new Error(`hub 目录不存在：${HUB_DIR}（用 --hub <dir> 或 TEAM_HUB_DIR 指定）`)
+  MACHINE = resolveMachine(args)
   const scopes = loadScopes()
   const dryRun = Boolean(args["dry-run"])
   const limit = args.limit ? Number.parseInt(String(args.limit), 10) : 0

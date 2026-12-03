@@ -11,11 +11,12 @@
  * 用法：
  *   node bin/team-init-memory.mjs [--dir <路径>]
  *   node bin/team-init-memory.mjs --repair        # 只补缺失文件，不覆盖已有内容
+ *   node bin/team-init-memory.mjs --sync-scripts  # 强制把模板 scripts/*.mjs 覆盖到已有记忆库
  *
  * 缺省目录：hub 同级的 ../my-team-memory
  */
 import { spawnSync } from "node:child_process"
-import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -55,6 +56,9 @@ const HELP = `用法: node bin/team-init-memory.mjs [--dir <路径>] [--repair]
 
   --dir <路径>   记忆库生成位置（缺省：hub 同级的 ../my-team-memory）
   --repair       目标目录已存在时，只补缺失文件，绝不覆盖已有内容
+  --sync-scripts 目标记忆库已存在时，强制把模板 scripts/*.mjs 覆盖过去（只动 scripts/，
+                 卡片、inbox、配置等所有内容一律不碰）；脚本有 bugfix/升级时用它，
+                 --repair 不会覆盖已有脚本
   -h, --help     显示本帮助
 
 生成后到 hub 的 .opencode/opencode.json 配置 options.memory.dir / machine。`
@@ -68,6 +72,8 @@ function parseArgs(argv) {
       i += 1
     } else if (a === "--repair") {
       out.repair = true
+    } else if (a === "--sync-scripts") {
+      out.syncScripts = true
     } else if (a === "-h" || a === "--help") {
       out.help = true
     }
@@ -190,6 +196,29 @@ function main() {
   const target = args.dir ? resolve(args.dir) : resolve(HUB_DIR, "..", "my-team-memory")
   const existed = existsSync(target)
   const empty = isDirEmpty(target)
+
+  // --sync-scripts：脚本算代码不算数据，强制与模板对齐；内容目录一律不碰
+  if (args.syncScripts) {
+    if (!existed) die(`目标目录不存在：${target}（--sync-scripts 只用于已有记忆库；新库直接 init）`)
+    let updated = 0
+    for (const f of SCRIPT_FILES) {
+      const src = join(TEMPLATE_DIR, "scripts", f)
+      const dst = join(target, "scripts", f)
+      const after = readFileSync(src, "utf8")
+      const before = existsSync(dst) ? readFileSync(dst, "utf8") : ""
+      if (before === after) continue
+      mkdirSync(dirname(dst), { recursive: true })
+      writeFileSync(dst, after, "utf8")
+      updated += 1
+      console.log(`  覆盖 scripts/${f}`)
+    }
+    console.log(
+      updated
+        ? `✅ 已同步 ${updated} 个脚本到 ${target}（内容目录未动），改动请自行 commit`
+        : `脚本已是最新，无需同步（${target}）`,
+    )
+    return
+  }
 
   if (existed && !empty) {
     const missing = listMissing(target)

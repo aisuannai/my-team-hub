@@ -140,7 +140,7 @@ cd <你的目录> && git pull
 
 OpenCode 会热加载配置变化；若插件逻辑有变，重启一次 `opencode service restart` 即可。
 
-> 升级提示：已有记忆库可跑 `node bin/team-init-memory.mjs --dir <记忆库路径> --repair` 补齐新增脚本（如 `query.mjs`），只补缺失文件，不覆盖已有卡片。
+> 升级提示：已有记忆库可跑 `node bin/team-init-memory.mjs --dir <记忆库路径> --repair` 补齐新增脚本（如 `query.mjs`），只补缺失文件，不覆盖已有卡片。**注意 `--repair` 不会覆盖已有脚本**——当 hub 模板里的脚本修了 bug（如 machine 来源、可移植性），改跑 `node bin/team-init-memory.mjs --dir <记忆库路径> --sync-scripts`：只把 `scripts/*.mjs` 强制对齐到模板，卡片与配置一律不碰，同步完自行 commit。
 
 ## Windows 派发器（v1.1）
 
