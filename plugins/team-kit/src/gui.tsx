@@ -52,6 +52,16 @@ const btnSubtle = { ...btn, border: "1px solid transparent", color: UI.muted } a
 const btnPrimary = { ...btn, background: UI.layer2, border: `1px solid ${UI.border}` } as const
 const btnDanger = { ...btnSubtle, color: UI.danger } as const
 
+/** 记忆库长报告被截断时，remember.mjs 会追加一行「> 全文见 inbox/xxx.md」；这里识别并剥离它。 */
+const FULL_TEXT_LINE = /^[>\s]*全文见\s+(\S+\.md)\s*$/m
+function fullTextRef(text?: string) {
+  const m = String(text || "").match(FULL_TEXT_LINE)
+  return m ? m[1] : ""
+}
+function stripFullTextLine(text?: string) {
+  return String(text || "").replace(FULL_TEXT_LINE, "").replace(/\n{3,}/g, "\n\n").trimEnd()
+}
+
 function timeAgo(ms: number) {
   if (!ms) return ""
   const d = Date.now() - ms
@@ -953,6 +963,7 @@ export default Plugin.define({
       const [fetchedAt, setFetchedAt] = createSignal("")
       const [data, { refetch }] = createResource(load)
       const [detail, setDetail] = createSignal<any>(null)
+      const [backTo, setBackTo] = createSignal<any>(null)
       const [busy, setBusy] = createSignal("")
       const [notice, setNotice] = createSignal<any>(null)
       const [approved, setApproved] = createSignal<string[]>([])
@@ -976,18 +987,38 @@ export default Plugin.define({
         }
       }
 
-      const openCard = async (path: string, fallbackTitle?: string) => {
-        setDetail({ title: fallbackTitle || "读取中…", text: "", meta: null, loading: true })
+      const showCard = async (path: string, fallbackTitle?: string) => {
+        setDetail({ title: fallbackTitle || "读取中…", text: "", meta: null, loading: true, path })
         try {
           const r = await props.client.rpc(TeamKit).memoryCard({ path })
           if (r?.ok) {
-            setDetail({ title: r.title || fallbackTitle || path, text: r.body || "", meta: r.meta || null, loading: false })
+            setDetail({ title: r.title || fallbackTitle || path, text: r.body || "", meta: r.meta || null, loading: false, path })
           } else {
-            setDetail({ title: fallbackTitle || "读取失败", text: r?.error || "读取失败", meta: null, loading: false })
+            setDetail({ title: fallbackTitle || "读取失败", text: r?.error || "读取失败", meta: null, loading: false, path })
           }
         } catch (e) {
-          setDetail({ title: fallbackTitle || "读取失败", text: errText(e), meta: null, loading: false })
+          setDetail({ title: fallbackTitle || "读取失败", text: errText(e), meta: null, loading: false, path })
         }
+      }
+
+      // 列表/卡片打开：全新导航，清掉「返回」栈
+      const openCard = (path: string, fallbackTitle?: string) => {
+        setBackTo(null)
+        return showCard(path, fallbackTitle)
+      }
+
+      // 详情里的「查看全文」：记住当前卡片，全文文件在同一个抽屉里打开
+      const openFull = async (rel: string) => {
+        const cur = detail()
+        setBackTo(cur?.path ? { path: cur.path, title: cur.title } : null)
+        await showCard(rel)
+        setDetail((d: any) => (d && d.path === rel ? { ...d, title: `全文 · ${rel}` } : d))
+      }
+
+      const goBack = () => {
+        const b = backTo()
+        setBackTo(null)
+        if (b) void showCard(b.path, b.title)
       }
 
       const approve = async (name: string) => {
@@ -1576,7 +1607,19 @@ export default Plugin.define({
                       : detail()?.path || ""}
                   </span>
                 </div>
-                <button type="button" style={btn} onClick={() => setDetail(null)}>
+                <Show when={backTo()}>
+                  <button type="button" style={btn} onClick={goBack}>
+                    返回
+                  </button>
+                </Show>
+                <button
+                  type="button"
+                  style={btn}
+                  onClick={() => {
+                    setDetail(null)
+                    setBackTo(null)
+                  }}
+                >
                   关闭
                 </button>
               </header>
@@ -1591,7 +1634,21 @@ export default Plugin.define({
                 }}
               >
                 <Show when={!detail()?.loading} fallback={<div style={{ "font-size": "11px", color: UI.faint }}>正在读取…</div>}>
-                  <ctx.ui.Markdown text={detail()?.text || ""} />
+                  <ctx.ui.Markdown text={stripFullTextLine(detail()?.text)} />
+                  <Show when={fullTextRef(detail()?.text)}>
+                    {(rel) => (
+                      <div style={{ "margin-top": "10px" }}>
+                        <button
+                          type="button"
+                          style={{ ...btnSubtle, color: UI.accent, padding: "0", border: "none" }}
+                          title={`打开 ${rel()}`}
+                          onClick={() => void openFull(rel())}
+                        >
+                          查看全文 → {rel()}
+                        </button>
+                      </div>
+                    )}
+                  </Show>
                 </Show>
               </div>
             </div>
