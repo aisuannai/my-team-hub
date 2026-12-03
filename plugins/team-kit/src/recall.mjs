@@ -432,6 +432,40 @@ function collect(root, input, deadline, degraded, budget) {
     })
   }
 
+  // ⑤b 历史回补：跨周的旧账不能因为过了 7 天就永远召回不到（ex: 11-25 的 basedata 打包失败）。
+  //     总是补扫更早的 events 标题（最近的旧卡优先，最多 500 个），同分时让近期卡排前面。
+  {
+    const historyMin = tokens.size <= 1 ? 2 : 4 // 单关键词查询放宽；多关键词要求至少命中两个
+    const oldNames = listMarkdown(eventsDir)
+      .filter((name) => {
+        const m = name.match(/^(\d{4}-\d{2}-\d{2})/)
+        return m && m[1] < cutoffStamp
+      })
+      .reverse() // 文件名升序 → 反转后从最近的旧卡开始
+      .slice(0, 500)
+    for (const name of oldNames) {
+      guard()
+      const dateMatch = name.match(/^(\d{4}-\d{2}-\d{2})/)
+      const full = join(eventsDir, name)
+      const head = readHead(full)
+      const { fm } = splitCard(head)
+      const task = fmField(fm, "task") || fmField(fm, "title")
+      if (!task) continue
+      const eventProject = fmField(fm, "project")
+      if (projectKeys.length && eventProject && !projectKeySet.has(lower(eventProject))) continue
+      const hit = textScore(task, tokens)
+      if (hit.score < historyMin) continue
+      cards.push({
+        path: toPosix(relative(root, full)),
+        summary: `${dateMatch[1].slice(5)} ${clip(stripEvidence(task), 90)}`,
+        source: "event-history",
+        mandatory: false,
+        score: hit.score - 1,
+        date: fmField(fm, "date") || dateMatch[1],
+      })
+    }
+  }
+
   const all = [...loadoutCards, ...cards]
   const seen = new Set()
   const deduped = []
@@ -458,7 +492,8 @@ export function judgeCandidates(cards) {
   return cards
 }
 
-export function buildRecallBlock(memDir, input = {}) {
+/** 收集 + 排序（同步、只读）。buildRecallBlock / buildRecallBlockAsync 共用。 */
+function prepare(memDir, input) {
   const started = Date.now()
   const budget = resolveRecallBudget(input)
   const hint = input.hint === true ? `\n${RECALL_HINT}` : ""
@@ -472,11 +507,11 @@ export function buildRecallBlock(memDir, input = {}) {
     budget,
     judge: String(input.judge || RECALL_DEFAULTS.judge),
   }
-  if (!memDir) return result
-  const root = resolve(String(memDir))
-  if (!existsSync(root)) return result
-
   const degraded = new Set()
+  if (!memDir) return { failed: true, result, ranked: [], budget, hint, degraded, root: "", started }
+  const root = resolve(String(memDir))
+  if (!existsSync(root)) return { failed: true, result, ranked: [], budget, hint, degraded, root, started }
+
   let ranked = []
   try {
     ranked = collect(root, input, started + budget.timeoutMs, degraded, budget)
@@ -484,19 +519,15 @@ export function buildRecallBlock(memDir, input = {}) {
     result.elapsedMs = Date.now() - started
     if (String(e?.message || e).includes("timeout")) degraded.add(`timeout:${budget.timeoutMs}`)
     result.degraded = [...degraded]
-    return result // 静默跳过：召回失败不产生任何提醒
+    return { failed: true, result, ranked: [], budget, hint, degraded, root, started }
   }
   result.candidates = ranked.length
+  return { failed: false, result, ranked, budget, hint, degraded, root, started }
+}
 
-  // judge 钩子：默认 off；配置成别的值也先恒等（v1 不接模型）。
-  if (result.judge !== "off") {
-    try {
-      ranked = judgeCandidates(ranked, { memDir: root, input })
-    } catch {
-      degraded.add("judge:error")
-    }
-  }
-
+/** 截断 + 组装成「记忆提醒」文本（预算 3 张 / 500 字）。 */
+function finalize(p, ranked) {
+  const { result, budget, hint, degraded, started } = p
   const picked = ranked.slice(0, budget.maxCards)
   let rows = picked.map((c) => ({ summary: c.summary, path: c.path, card: c }))
   const build = () =>
@@ -534,6 +565,104 @@ export function buildRecallBlock(memDir, input = {}) {
   result.elapsedMs = Date.now() - started
   result.degraded = [...degraded]
   return result
+}
+
+export function buildRecallBlock(memDir, input = {}) {
+  const p = prepare(memDir, input)
+  if (p.failed) return p.result
+  let ranked = p.ranked
+  // judge 钩子：默认 off；同步版只做恒等（真正的模型重排走 buildRecallBlockAsync）。
+  if (p.result.judge !== "off") {
+    try {
+      ranked = judgeCandidates(ranked, { memDir: p.root, input })
+    } catch {
+      p.degraded.add("judge:error")
+    }
+  }
+  return finalize(p, ranked)
+}
+
+/**
+ * 异步版：可选小模型重排（input.judgeFn 由调用方注入，保证 recall.mjs 本身零依赖）。
+ * judgeFn(cards, { memDir, input }) → 重排后的 cards（原数组的子集/全量，顺序即优先级）。
+ * 超时/异常一律降级为关键词原序，绝不阻断召回。
+ */
+export async function buildRecallBlockAsync(memDir, input = {}) {
+  const p = prepare(memDir, input)
+  if (p.failed) return p.result
+  let ranked = p.ranked
+  const judgeFn = typeof input.judgeFn === "function" ? input.judgeFn : null
+  if (judgeFn && String(input.judge || "off") !== "off") {
+    const timeoutMs = intIn(input.judgeTimeoutMs, 100, 10_000, 1500)
+    let timer = null
+    try {
+      const judged = await Promise.race([
+        judgeFn(ranked, { memDir: p.root, input }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("judge timeout")), timeoutMs)
+        }),
+      ])
+      if (Array.isArray(judged) && judged.length) ranked = judged
+    } catch {
+      p.degraded.add("judge:error")
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  } else if (p.result.judge !== "off") {
+    try {
+      ranked = judgeCandidates(ranked, { memDir: p.root, input })
+    } catch {
+      p.degraded.add("judge:error")
+    }
+  }
+  return finalize(p, ranked)
+}
+
+/**
+ * OpenAI 兼容的轻量重排器（/v1/chat/completions）。故意不做成默认：
+ * 模型不可用/超时/地区封锁时，调用方必须能退回纯关键词顺序。
+ * opts: { url, model, keyEnv, maxCandidates }
+ */
+export function makeHttpJudge(opts = {}) {
+  const url = String(opts.url || "").trim()
+  const model = String(opts.model || "").trim()
+  const maxCandidates = intIn(opts.maxCandidates, 3, 20, 12)
+  const keyEnv = String(opts.keyEnv || "").trim()
+  return async (cards, ctx = {}) => {
+    if (!url || !cards.length) return cards
+    const top = cards.slice(0, maxCandidates)
+    const list = top.map((c, i) => `${i + 1}. ${c.summary}`).join("\n")
+    const question = String(ctx?.input?.text || ctx?.text || "").slice(0, 600)
+    const headers = { "content-type": "application/json" }
+    if (keyEnv && process.env[keyEnv]) headers.authorization = `Bearer ${process.env[keyEnv]}`
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: 24,
+        messages: [
+          {
+            role: "system",
+            content: "你是记忆卡重排器。只输出最相关卡片的序号，逗号分隔，最多 3 个，不要解释。",
+          },
+          { role: "user", content: `问题：${question}\n候选卡：\n${list}` },
+        ],
+      }),
+      signal: AbortSignal.timeout(intIn(opts.timeoutMs, 200, 10_000, 1500)),
+    })
+    if (!res.ok) throw new Error(`judge http ${res.status}`)
+    const json = await res.json()
+    const content = json?.choices?.[0]?.message?.content ?? json?.response ?? ""
+    const order = [...String(content).matchAll(/\d+/g)]
+      .map((m) => Number(m[0]) - 1)
+      .filter((i, idx, arr) => i >= 0 && i < top.length && arr.indexOf(i) === idx)
+    if (!order.length) return cards
+    const chosen = order.map((i) => top[i])
+    const rest = cards.filter((c) => !chosen.includes(c))
+    return [...chosen, ...rest]
+  }
 }
 
 export const recall = buildRecallBlock

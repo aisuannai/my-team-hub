@@ -8,7 +8,7 @@
 import { Plugin } from "@opencode/plugin"
 import { TeamKit } from "./rpc.js"
 import { approveDraft, overview as memoryOverview, readCard, search as memorySearch } from "./memory.js"
-import { buildRecallBlock } from "./recall.mjs"
+import { buildRecallBlock, buildRecallBlockAsync, makeHttpJudge } from "./recall.mjs"
 import { describeSessionFailure } from "./dispatch-error.mjs"
 import { isAbsolute, join, resolve } from "node:path"
 import { spawn } from "node:child_process"
@@ -133,13 +133,39 @@ async function spoolDispatchText(dir: string, target: string, sessionID: string,
 function readMemoryConfig(
   hubDir: string,
   options: any,
-): { dir: string; machine: string; recall: { judge: string } } | null {
+): {
+  dir: string
+  machine: string
+  recall: {
+    judge: string
+    direct: boolean
+    chat: boolean
+    judgeUrl: string
+    judgeModel: string
+    judgeKeyEnv: string
+    judgeTimeoutMs: number
+  }
+} | null {
   const normalize = (dir: string) => (isAbsolute(dir) ? dir : resolve(hubDir, dir))
   const recallOf = (src: any) => ({
     judge: src && typeof src.judge === "string" && src.judge.trim() ? src.judge.trim() : "off",
+    // 直聊召回开关：默认开；配 recall.direct=false 可整体关掉（派单召回不受影响）。
+    direct: !(src && src.direct === false),
+    // 直聊落账开关：默认开；配 recall.chat=false 只关写、不关读。
+    chat: !(src && src.chat === false),
+    // 小模型重排（judge=http 时启用；默认 off，见 recall.mjs 的 makeHttpJudge）。
+    judgeUrl: String(src?.judgeUrl || "").trim(),
+    judgeModel: String(src?.judgeModel || "").trim(),
+    judgeKeyEnv: String(src?.judgeKeyEnv || "").trim(),
+    judgeTimeoutMs: Math.max(200, Math.min(10_000, Number(src?.judgeTimeoutMs) || 1500)),
   })
   const envDir = String(process.env.TEAM_MEMORY_DIR || "").trim()
-  if (envDir) return { dir: normalize(envDir), machine: "env", recall: { judge: "off" } }
+  if (envDir)
+    return {
+      dir: normalize(envDir),
+      machine: "env",
+      recall: { judge: "off", direct: true, chat: true, judgeUrl: "", judgeModel: "", judgeKeyEnv: "", judgeTimeoutMs: 1500 },
+    }
   const fromOptions = options?.memory
   if (fromOptions && typeof fromOptions.dir === "string" && fromOptions.dir.trim()) {
     return {
@@ -161,6 +187,17 @@ function readMemoryConfig(
     }
   } catch {}
   return null
+}
+
+/** 按配置构造小模型重排器；未启用（judge=off / 没有 url）返回 null，召回退回关键词。 */
+function judgeFnOf(cfg: { recall: { judge: string; judgeUrl: string; judgeModel: string; judgeKeyEnv: string; judgeTimeoutMs: number } }) {
+  if (cfg.recall.judge !== "http" || !cfg.recall.judgeUrl) return null
+  return makeHttpJudge({
+    url: cfg.recall.judgeUrl,
+    model: cfg.recall.judgeModel,
+    keyEnv: cfg.recall.judgeKeyEnv,
+    timeoutMs: cfg.recall.judgeTimeoutMs,
+  })
 }
 
 function appendHookError(hubDir: string, message: string): void {
@@ -253,6 +290,11 @@ export default Plugin.define({
     // —— 1) hub 专属能力：注册表注入 + 结构化管理工具（只在 hub location）——
     const cleanups: Array<() => Promise<void> | void> = []
     if (localIsHub) {
+      // 直聊召回去重：sessionID -> 已注入过的最后一条用户消息标识。
+      // 一轮对话会有多次模型请求（工具循环），只在该轮第一条请求上注入一次。
+      const directRecallSeen = new Map<string, string>()
+      // 本轮带过哪些卡：落账时写进召回统计（面板「被带过 N 次」）。
+      const directRecallCards = new Map<string, string[]>()
       const hookReg = await ctx.session.hook("context", async (event: any) => {
         const result = await readRegistry(localDir)
         if (result.ok) {
@@ -264,8 +306,131 @@ export default Plugin.define({
               "需要变更时用 team_registry 工具，不要手改文件。",
           })
         }
+        // —— 直聊兜底召回（只读，失败静默）——
+        // 派单简报尾巴已自带【记忆提醒】；这里补的是「用户直接与团队头对话」这条通道。
+        try {
+          const agent = String(event.agent || "")
+          if (!agent.startsWith("team/")) return
+          const messages = Array.isArray(event.messages) ? event.messages : []
+          let last: any = null
+          for (let i = messages.length - 1; i >= 0; i--) {
+            if (messages[i]?.role === "user") {
+              last = messages[i]
+              break
+            }
+          }
+          if (!last) return
+          const text = (Array.isArray(last.content) ? last.content : [])
+            .filter((p: any) => p?.type === "text" && typeof p.text === "string")
+            .map((p: any) => p.text)
+            .join("\n")
+            .trim()
+          // 空消息、派单简报（已带提醒）、synthetic 背景消息都不再召回。
+          if (!text || text.includes("【记忆提醒】") || /^<(background-result|system|skill)/.test(text)) return
+          const sid = String(event.sessionID)
+          const key = String(last.id || text.slice(0, 80))
+          if (directRecallSeen.get(sid) === key) return
+          const cfg = readMemoryConfig(hubDir!, (ctx as any).options)
+          if (!cfg || !cfg.recall.direct) return
+          if (directRecallSeen.size > 500) directRecallSeen.clear()
+          directRecallSeen.set(sid, key)
+          const teamName = agent.slice("team/".length)
+          const team = (result.ok ? (result.value as any)?.teams?.[teamName] : null) as any
+          const projects = Array.isArray(team?.projects) ? team.projects.map(String) : []
+          const judgeFn = judgeFnOf(cfg as any)
+          const rec = await buildRecallBlockAsync(cfg.dir, {
+            project: teamName,
+            ...(projects.length ? { projects } : {}),
+            bot: agent,
+            text: text.slice(0, 4000),
+            judge: cfg.recall.judge,
+            ...(judgeFn ? { judgeFn, judgeTimeoutMs: cfg.recall.judgeTimeoutMs } : {}),
+            maxCards: 3,
+            maxChars: 500,
+            hint: false,
+          })
+          if (!rec.markdown) return
+          if (rec.cards.length) directRecallCards.set(sid, rec.cards.map((c: any) => String(c.path)))
+          event.system.push({
+            type: "text",
+            text:
+              rec.markdown +
+              "\n（以上由记忆库按本次问题自动带出，只作参考；与当前代码或现场事实冲突时，以代码/现场为准。卡片里的结论与遗留细节可直接只读对应文件。）",
+          })
+        } catch (e) {
+          appendHookError(hubDir!, `直聊召回异常：${String((e as any)?.stack || e)}`)
+        }
       })
       cleanups.push(() => hookReg.dispose())
+
+      // —— 直聊落账（第 2 步）——
+      // 团队头会话每轮结束（且没有后台任务）时，把「问题 + 最终回答」记进团队记忆库：
+      // 复用派单同一条记账通道（remember.mjs），source 带消息 ID，天然幂等；
+      // 派单会话由派单钩子记账，这里跳过，避免一份活两张卡。
+      const idleReg = await ctx.session.hook("experimental.idle", async (event: any) => {
+        try {
+          const background = Array.isArray(event?.background) ? event.background : []
+          if (background.length) return // 还有后台任务（子代理/命令）在跑：等它回来那一轮再记
+          const sessionID = String(event?.sessionID || "")
+          if (!sessionID) return
+          const info: any = await ctx.session.get({ sessionID })
+          const agent = String(info?.agent || "")
+          if (!agent.startsWith("team/")) return
+          const sessionTitle = String(info?.title || "")
+          // 派单会话（插件 team-<目标>-<毫秒> / CLI tX-…）由派单钩子记账。
+          if (/^team-.+-\d{13}$/.test(sessionTitle) || sessionTitle.startsWith("tX-")) return
+          const cfg = readMemoryConfig(hubDir!, (ctx as any).options)
+          if (!cfg || !cfg.recall.chat) return
+          const msgs: any[] = ((await ctx.session.context({ sessionID })) as any[]) || []
+          let lastUser: any = null
+          let firstUserText = ""
+          let lastAssistantText = ""
+          const userTexts: string[] = []
+          for (const m of msgs) {
+            if (m?.type === "user" && typeof m.text === "string") {
+              if (!firstUserText) firstUserText = m.text
+              lastUser = m
+              userTexts.push(m.text)
+            } else if (m?.type === "assistant" && Array.isArray(m.content)) {
+              const text = m.content
+                .filter((p: any) => p?.type === "text" && typeof p.text === "string")
+                .map((p: any) => p.text)
+                .join("\n")
+                .trim()
+              if (text) lastAssistantText = text
+            }
+          }
+          if (!lastUser) return
+          const question = String(lastUser.text || "").trim()
+          if (!question || question.includes("【记忆提醒】")) return
+          // 派单简报类的长任务包不按直聊记：看「长 + 任务包特征」，避免把用户粘的报错栈误判成派单。
+          if (firstUserText.length > 3000 && /【任务|任务包|回执|验收标准|禁止修改/.test(firstUserText)) return
+          // 只记有实质内容的轮次：答案不足 200 字的多是寒暄、短确认或反问，不入库。
+          if (Array.from(lastAssistantText).length < 200) return
+          const teamName = agent.slice("team/".length)
+          // 标题优先用本轮问题；"开始吧/继续"这类短指令回退到最近一条有实义的问题，保证召回能命中。
+          const titleSource =
+            [...userTexts].reverse().find((t) => Array.from(String(t).trim()).length >= 8) || question
+          const title = Array.from(String(titleSource).replace(/\s+/g, " ").trim()).slice(0, 40).join("")
+          const receipt = `> 问：${Array.from(question).slice(0, 500).join("")}\n\n${lastAssistantText}`
+          const recallCards = directRecallCards.get(sessionID) || []
+          directRecallCards.delete(sessionID)
+          fireMemoryHook(hubDir!, (ctx as any).options, {
+            project: teamName,
+            title,
+            sessionID,
+            state: "succeeded",
+            kind: "team",
+            agent,
+            text: receipt,
+            source: `chat:${sessionID}:${String(lastUser.id || title)}`,
+            ...(recallCards.length ? { recall: { cards: recallCards } } : {}),
+          })
+        } catch (e) {
+          appendHookError(hubDir!, `直聊落账异常：${String((e as any)?.stack || e)}`)
+        }
+      })
+      cleanups.push(() => idleReg.dispose())
 
       const toolReg = await ctx.tool.transform((editor) => {
         editor.namespace({ name: "team", description: "多 agent 团队管理" })
@@ -521,12 +686,14 @@ export default Plugin.define({
               }
               if (memoryCfg) {
                 try {
-                  const rec = buildRecallBlock(memoryCfg.dir, {
+                  const judgeFn = judgeFnOf(memoryCfg as any)
+                  const rec = await buildRecallBlockAsync(memoryCfg.dir, {
                     project: target,
                     ...(recallProjects.length ? { projects: recallProjects } : {}),
                     bot: agent,
                     text: String(task.prompt || ""),
                     judge: memoryCfg.recall.judge,
+                    ...(judgeFn ? { judgeFn, judgeTimeoutMs: memoryCfg.recall.judgeTimeoutMs } : {}),
                     hint: true,
                   })
                   if (rec.markdown) prompt += `\n\n${rec.markdown}`

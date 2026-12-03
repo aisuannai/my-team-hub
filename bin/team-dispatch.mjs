@@ -32,7 +32,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { tmpdir } from "node:os"
 import { randomBytes } from "node:crypto"
-import { buildRecallBlock } from "../plugins/team-kit/src/recall.mjs"
+import { buildRecallBlockAsync, makeHttpJudge } from "../plugins/team-kit/src/recall.mjs"
 
 const SELF = fileURLToPath(import.meta.url)
 const HUB_DIR = resolve(dirname(SELF), "..")
@@ -183,10 +183,18 @@ function readProjectModel(dir) {
 function readMemoryConfig() {
   const recallOf = (src) => ({
     judge: src && typeof src.judge === "string" && src.judge.trim() ? src.judge.trim() : "off",
+    judgeUrl: String(src?.judgeUrl || "").trim(),
+    judgeModel: String(src?.judgeModel || "").trim(),
+    judgeKeyEnv: String(src?.judgeKeyEnv || "").trim(),
+    judgeTimeoutMs: Math.max(200, Math.min(10_000, Number(src?.judgeTimeoutMs) || 1500)),
   })
   const envDir = String(process.env.TEAM_MEMORY_DIR || "").trim()
   if (envDir) {
-    return { dir: isAbsolute(envDir) ? envDir : resolve(HUB_DIR, envDir), machine: "env", recall: { judge: "off" } }
+    return {
+      dir: isAbsolute(envDir) ? envDir : resolve(HUB_DIR, envDir),
+      machine: "env",
+      recall: { judge: "off", judgeUrl: "", judgeModel: "", judgeKeyEnv: "", judgeTimeoutMs: 1500 },
+    }
   }
   const candidates = [
     join(HUB_DIR, ".opencode", "opencode.json"),
@@ -213,16 +221,26 @@ function readMemoryConfig() {
 const EMPTY_RECALL = { markdown: "", cards: [], candidates: 0, elapsedMs: 0, degraded: [] }
 
 /** 装备式召回：失败/超时静默为空，派单不依赖它。团队派单传成员项目清单（v2-A3）。 */
-function recallForDispatch(project, agent, text, projects = []) {
+async function recallForDispatch(project, agent, text, projects = []) {
   try {
     const mem = readMemoryConfig()
     if (!mem) return EMPTY_RECALL
-    const r = buildRecallBlock(mem.dir, {
+    const judgeFn =
+      mem.recall?.judge === "http" && mem.recall?.judgeUrl
+        ? makeHttpJudge({
+            url: mem.recall.judgeUrl,
+            model: mem.recall.judgeModel,
+            keyEnv: mem.recall.judgeKeyEnv,
+            timeoutMs: mem.recall.judgeTimeoutMs,
+          })
+        : null
+    const r = await buildRecallBlockAsync(mem.dir, {
       project,
       ...(projects.length ? { projects } : {}),
       bot: agent,
       text,
       judge: mem.recall?.judge,
+      ...(judgeFn ? { judgeFn, judgeTimeoutMs: mem.recall?.judgeTimeoutMs } : {}),
       hint: true,
     })
     return {
@@ -644,7 +662,7 @@ async function main() {
   // 派单前装备式召回：读记忆库文件拼「记忆提醒」，失败/超时静默跳过。
   // 提醒块含换行，不塞命令行（Windows cmd 会拆行），改为运行时追加到任务文件副本。
   const taskText = taskfile === "-" ? stdinText : readFileSync(absTask, "utf8")
-  const recall = recallForDispatch(
+  const recall = await recallForDispatch(
     project,
     runAgent,
     taskText,

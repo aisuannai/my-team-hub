@@ -16,14 +16,18 @@ export interface RecallInput {
   timeoutMs?: number
   /** true 时在提醒段末尾追加 team-recall 提示行（计入字数封顶）。 */
   hint?: boolean
-  /** 默认 off；v1 只留钩子位，不接任何模型。 */
+  /** off | http：http 时由调用方注入 judgeFn 做小模型重排。 */
   judge?: string
+  /** 小模型重排器（异步版专用）：返回重排后的卡数组；抛错/超时降级为原序。 */
+  judgeFn?: (cards: RecallCard[], ctx?: unknown) => Promise<RecallCard[]>
+  /** 重排硬超时，默认 1500ms。 */
+  judgeTimeoutMs?: number
 }
 
 export interface RecallCard {
   path: string
   summary: string
-  source: "loadout" | "decision" | "playbook" | "project-pit" | "event" | string
+  source: "loadout" | "decision" | "playbook" | "project-pit" | "event" | "event-history" | string
   mandatory: boolean
   score: number
 }
@@ -47,5 +51,13 @@ export const RECALL_DEFAULTS: { judge: string }
 
 export function resolveRecallBudget(input?: RecallInput): RecallLimits
 export function buildRecallBlock(memDir: string, input?: RecallInput): RecallResult
+export function buildRecallBlockAsync(memDir: string, input?: RecallInput): Promise<RecallResult>
+export function makeHttpJudge(opts?: {
+  url?: string
+  model?: string
+  keyEnv?: string
+  timeoutMs?: number
+  maxCandidates?: number
+}): (cards: RecallCard[], ctx?: unknown) => Promise<RecallCard[]>
 export function recall(memDir: string, input?: RecallInput): RecallResult
 export function judgeCandidates(cards: RecallCard[], ctx?: unknown): RecallCard[]

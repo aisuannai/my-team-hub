@@ -15,7 +15,11 @@
 - 高危操作（删除文件、git push、安装依赖）先经用户确认再执行
 - 团队注册表是单一事实来源：`team/registry.json`（由 team-kit 插件自动注入每个会话上下文；变更用 `team_registry` 工具，不要手改）
 - 记忆库钩子：每单结束自动落账到 `options.memory.dir`（缺省同级 `../my-team-memory`），派发逻辑不感知。**`.opencode/opencode.json` 的 `options.memory` 字段按机器本地改**：`dir` 是记忆库路径（可写相对 hub 的路径），`machine` 是机器名；换机器时改这里，钩子失败只写 `.opencode/hook-error.log`，绝不影响派发
-- 派单自动带记忆：两个出口（`bin/team-dispatch.mjs` 与 `team.dispatch`）派单前共用一个召回模块，在进程内读 `loadouts/`、`decisions/`、`playbooks/` 标题、目标项目活页的「坑与注意」、最近 7 天 `events/`，把最多 3 张卡 / 500 字的「记忆提醒」附在简报末尾；`inbox/`（含 drafts）永不召回；超时或异常静默跳过，派发不依赖它。装备表格式见记忆库 `loadouts/_TEMPLATE.md`。团队派单按 `team/registry.json` 的 `teams.<团队>.projects` 映射成员项目，成员项目的装备表、坑卡、决策都参与召回（v2-A3）
+- 派单自动带记忆：两个出口（`bin/team-dispatch.mjs` 与 `team.dispatch`）派单前共用一个召回模块，在进程内读 `loadouts/`、`decisions/`、`playbooks/` 标题、目标项目活页的「坑与注意」、最近 7 天 `events/`，并把更早的旧卡标题作为**历史回补**一起排序（跨周旧账不会因为过了 7 天就彻底搜不到，同分时近期卡优先），把最多 3 张卡 / 500 字的「记忆提醒」附在简报末尾；`inbox/`（含 drafts）永不召回；超时或异常静默跳过，派发不依赖它。装备表格式见记忆库 `loadouts/_TEMPLATE.md`。团队派单按 `team/registry.json` 的 `teams.<团队>.projects` 映射成员项目，成员项目的装备表、坑卡、决策都参与召回（v2-A3）
+- 直聊也带记忆：用户直接与 `team/*` 团队头对话时，每轮第一条用户消息会按关键词做一次同样的召回（同一模块、3 张卡 / 500 字），附在系统上下文里；同一轮工具循环只注入一次，派单简报自带提醒时不重复，异常只写 `.opencode/hook-error.log`。开关：`.opencode/opencode.json` 的 `options.recall.direct: false` 可关掉直聊召回，不影响派单召回
+- 直聊也落账：团队头会话每轮结束（`experimental.idle` 且无后台任务）把「问题 + 最终回答」走同一条 `remember.mjs` 记账，`source: chat:<sessionID>:<消息ID>` 幂等，一轮恰好一张卡；派单会话（标题 `team-…-<毫秒>` / `tX-…`）跳过，避免重复。入库门槛：回答 ≥200 字、首条消息不是派单任务包；短指令（“开始吧/继续”）的卡标题回退到最近一条有实义的问题，保证召回命中。开关：`options.recall.chat: false` 只关写、不关读
+- 小模型重排（可选，默认关）：召回先走关键词拿候选，配置 `options.recall.judge: "http"` 后由 `judgeUrl` 指向的 OpenAI 兼容 `/v1/chat/completions` 从候选里挑最相关的 3 张；键名放 `judgeKeyEnv` 指定的环境变量，`judgeTimeoutMs` 默认 1500。超时/非 200/解析失败一律降级为关键词原序（`degraded: judge:error`），召回本身不依赖模型。模型只重排、不参与检索
+- 面板搜索：按空格切词后，中文连写会补二字切分、中英混写会补 ASCII 片段（`basedata打包失败` 也能命中 `basedata-manager 打包失败`）；`inbox/` 不在搜索范围
 - 派单回执：`state=failed` 时带 `error`（错误摘要 + worker 会话错误输出首行）；成功回执结构不变（v2-A2）
 - 途中查记忆（工具版）：派单后 worker 觉得旧账不够，随时跑 `team-recall "<关键词>" [--project <名>] [--bot <名>] [--limit N]`（等价 `node <hub>/bin/team-recall.mjs ...`；默认 3 张 / 1500 字 / 2 秒，`--limit` 最大 10）；只读、`inbox/` 不进、零 LLM；无命中输出「（无相关记忆）」退出 0，查询失败 stderr 一行「查询失败：<原因>」+ 非零退出码。派单简报里的【记忆提醒】末尾会提示这一入口
 - 历史检索走 `/team/history`（`node <记忆库>/scripts/query.mjs <关键词>`，只读、零 token）；**不派 worker 翻记忆库**

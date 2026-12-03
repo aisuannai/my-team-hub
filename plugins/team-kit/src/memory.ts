@@ -381,6 +381,27 @@ function hitsIn(text: string, needle: string): number {
   return count
 }
 
+/**
+ * 把用户敲的一个关键词拆成可匹配的变体：
+ * - 原词保留；
+ * - 中英混写/中文连写补「中文二字 + ASCII 片段」，
+ *   解决 “basedata打包失败” 这种无空格写法匹配不到 “basedata-manager 打包失败”。
+ * 打分时变体求和（去重），命中越多越靠前。
+ */
+function queryVariants(keyword: string): string[] {
+  const k = String(keyword || "").trim().toLowerCase()
+  if (!k) return []
+  const out = new Set<string>([k])
+  for (const run of k.match(/[a-z0-9][a-z0-9._-]*/g) || []) {
+    if (run.length >= 3) out.add(run.replace(/[._-]+$/, ""))
+  }
+  for (const run of k.match(/[\u4e00-\u9fff]+/g) || []) {
+    const chars = Array.from(run)
+    for (let i = 0; i + 1 < chars.length; i += 1) out.add(chars[i] + chars[i + 1])
+  }
+  return [...out]
+}
+
 function walk(root: string, dir: string, out: string[]): void {
   if (!existsSync(dir)) return
   let names: string[] = []
@@ -406,6 +427,7 @@ export async function search(root: string, query: string, limit = 5): Promise<an
     .filter(Boolean)
   const top = Math.max(1, Math.min(MAX_SEARCH_LIMIT, Number(limit) || 5))
   if (!keywords.length) return { query, hits: [], scanned: 0, total: 0 }
+  const variants = keywords.map(queryVariants)
 
   const files: string[] = []
   for (const dir of SCAN_DIRS) walk(root, join(root, dir), files)
@@ -420,9 +442,11 @@ export async function search(root: string, query: string, limit = 5): Promise<an
     const leftovers = field(fm, "leftovers")
     let score = 0
     let matched = 0
-    for (const k of keywords) {
-      const local =
-        hitsIn(task, k) * 8 + hitsIn(fm, k) * 2 + hitsIn(leftovers, k) * 2 + hitsIn(body, k) * 1
+    for (let ki = 0; ki < keywords.length; ki += 1) {
+      let local = 0
+      for (const v of variants[ki]) {
+        local += hitsIn(task, v) * 8 + hitsIn(fm, v) * 2 + hitsIn(leftovers, v) * 2 + hitsIn(body, v) * 1
+      }
       if (local > 0) {
         matched += 1
         score += local
@@ -435,7 +459,7 @@ export async function search(root: string, query: string, limit = 5): Promise<an
     const excerpt: string[] = []
     for (const line of body.split(/\r?\n/)) {
       const low = line.toLowerCase()
-      if (!keywords.some((k) => low.includes(k.toLowerCase()))) continue
+      if (!variants.some((vs) => vs.some((v) => v && low.includes(v)))) continue
       const t = line.trim()
       if (!t) continue
       excerpt.push(clip(t, 140))

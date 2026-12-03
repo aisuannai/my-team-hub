@@ -9,12 +9,14 @@
  * 场景 3：装备表给 hub 写必带             → 任务无关也带上
  * 场景 4：装备表 6 条 + 超长路径            → 3 张 / 500 字封顶降级
  * 场景 5：团队名 + 成员项目清单             → 成员装备表 / 坑卡能带上（v2-A3）
+ * 场景 6：跨周历史回补                       → 7 天外的旧卡也能召回，近期卡仍优先
+ * 场景 7：小模型重排 / 失败降级               → judgeFn 生效；抛错回退关键词原序
  */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { buildRecallBlock } from "./src/recall.mjs"
+import { buildRecallBlock, buildRecallBlockAsync } from "./src/recall.mjs"
 
 const HUB = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
 
@@ -56,7 +58,7 @@ function printResult(label, r, checks) {
   return fails.length === 0
 }
 
-function main() {
+async function main() {
   const args = parseArgs(process.argv.slice(2))
   if (!existsSync(join(args.memory, "projects"))) {
     console.error(`记忆库不存在或不完整：${args.memory}`)
@@ -207,9 +209,68 @@ function main() {
     )
   }
 
+  // 场景 6：历史回退 —— 最近 7 天没有命中时，跨周的旧卡仍能被召回，且排在近期卡之后
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "recall-history-"))
+    mkdirSync(join(tmp, "events"), { recursive: true })
+    mkdirSync(join(tmp, "projects"), { recursive: true })
+    const pad = (n) => String(n).padStart(2, "0")
+    const d = new Date()
+    const today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    writeFileSync(
+      join(tmp, "events", "2020-01-01-old.md"),
+      `---\nid: old\ndate: 2020-01-01 10:00\nproject: patrol\ntask: "老账单：打包失败的旧结论"\nstate: succeeded\n---\n旧卡正文\n`,
+      "utf8",
+    )
+    writeFileSync(
+      join(tmp, "events", `${today}-new.md`),
+      `---\nid: new\ndate: ${today} 10:00\nproject: patrol\ntask: "今天：打包失败的新结论"\nstate: succeeded\n---\n新卡正文\n`,
+      "utf8",
+    )
+    const r = buildRecallBlock(tmp, { project: "patrol", text: "打包失败", maxCards: 3 })
+    results.push(
+      printResult("场景 6 · 跨周历史回退", r, (x) => {
+        const fails = []
+        if (!x.cards.some((c) => c.source === "event-history" && /2020-01-01/.test(c.path)))
+          fails.push("旧卡未被历史回退召回")
+        if (x.cards[0]?.source !== "event") fails.push(`近期卡未排在首位：${x.cards[0]?.source}`)
+        return fails
+      }),
+    )
+    rmSync(tmp, { recursive: true, force: true })
+  }
+
+  // 场景 7：小模型重排 —— 注入 judgeFn 后按返回顺序生效；judge 抛错则降级为关键词原序
+  {
+    const input = { project: "patrol", text: "打包失败", maxCards: 3, judge: "http" }
+    const base = await buildRecallBlockAsync(args.memory, input)
+    const ordered = await buildRecallBlockAsync(args.memory, {
+      ...input,
+      judgeFn: async (cards) => [...cards].reverse(),
+    })
+    const failed = await buildRecallBlockAsync(args.memory, {
+      ...input,
+      judgeFn: async () => {
+        throw new Error("judge down")
+      },
+    })
+    results.push(
+      printResult("场景 7 · 小模型重排 / 失败降级", ordered, (x) => {
+        const fails = []
+        if (!x.cards.length) fails.push("没有候选卡")
+        if (base.cards.length && x.cards[0]?.path !== base.cards[base.cards.length - 1]?.path)
+          fails.push("重排顺序未生效")
+        if (failed.degraded.includes("judge:error") === false) fails.push("judge 失败未记降级")
+        if (failed.cards.map((c) => c.path).join("|") !== base.cards.map((c) => c.path).join("|"))
+          fails.push("judge 失败后未回到关键词原序")
+        return fails
+      }),
+    )
+  }
+
   const ok = results.every(Boolean)
   console.log(`\n总计: ${results.filter(Boolean).length}/${results.length} 场景通过`)
   process.exit(ok ? 0 : 1)
 }
 
-main()
+await main()
