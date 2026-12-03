@@ -51,6 +51,184 @@ function clipBytes(text, max = MAX_RECEIPT_BYTES) {
   return Buffer.from(text, "utf8").subarray(0, max).toString("utf8")
 }
 
+// —— T16 写时蒸馏：标题/摘要/标签全用规则与关键词，零 LLM ——
+// 与 hub 的 plugins/team-kit/src/recall.mjs 保持同一套分词停用词，
+// 但本脚本必须能独立拷到别的机器上跑，所以不做跨仓库 import。
+const CN_STOP = new Set([
+  "一个", "我们", "你们", "他们", "这个", "那个", "这些", "那些", "什么", "怎么",
+  "可以", "已经", "现在", "需要", "不要", "不是", "没有", "就是", "还是", "但是",
+  "因为", "所以", "如果", "然后", "而且", "或者", "以及", "并且", "同时", "任务",
+  "项目", "派单", "简报", "记忆", "提醒", "以下", "来自", "团队", "用前", "核实",
+  "注意", "问题", "情况", "进行", "使用", "通过", "相关", "内容", "修改", "修复",
+  "实现", "支持", "检查", "确认", "处理", "增加", "新增", "一下", "帮我", "请帮",
+  "干活", "工作", "文件", "代码", "功能", "这边", "那边", "时候", "之前", "之后",
+  "目前", "继续", "重新", "目标", "说明", "描述", "上面", "下面", "里面", "东西",
+])
+const MAX_TITLE_CHARS = 60
+
+function charsOf(text) {
+  return Array.from(String(text || ""))
+}
+
+function clipChars(text, max) {
+  const chars = charsOf(text)
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : chars.join("")
+}
+
+function plainLine(line) {
+  return String(line || "")
+    .trim()
+    .replace(/^>+\s*/, "")
+    .replace(/^[-*+]\s+/, "")
+    .replace(/^\d+[.、)]\s*/, "")
+    .replace(/\*\*/g, "")
+    .replace(/`/g, "")
+    .trim()
+}
+
+function isReportHeading(line) {
+  return (
+    !line ||
+    /^#/.test(line) ||
+    /^【[^】]{1,12}】$/.test(line) ||
+    /^(做了什么|修改.*文件|如何验证|遗留问题|结论|摘要|背景|验证方式|改动文件|任务|目标)[:：]?$/.test(line)
+  )
+}
+
+/** 模板头 / 自动会话名不能当任务标题。 */
+function looksLikeTemplateTitle(text) {
+  const t = String(text || "").trim()
+  if (!t) return true
+  return (
+    /^【(任务来源|来源|任务编号|任务类型|派单|派单方式|模式|团队|项目|背景|验收|优先级|简报)/.test(t) ||
+    /^(任务来源|派单方式|任务编号)\s*[:：]/.test(t) ||
+    /^tX-/.test(t) ||
+    /^team-.+-\d{13}$/.test(t)
+  )
+}
+
+/** 从任务包/简报里取自然语言任务句，跳过【任务来源】等模板头。 */
+function pickTaskTitle(text, fallback = "") {
+  const lines = String(text || "").split(/\r?\n/)
+  for (let i = 0; i < lines.length && i < 40; i += 1) {
+    let s = String(lines[i] || "").trim()
+    if (!s) continue
+    if (/^```/.test(s) || /^\|/.test(s) || /^(---+|\*\*\*+)$/.test(s)) continue
+    s = s.replace(/^#+\s*/, "").replace(/^>\s*/, "").trim()
+    const label = s.match(/^(任务描述|任务内容|任务目标|任务|目标|需求|Task|Goal)\s*[:：]\s*(.+)$/i)
+    if (label) {
+      const v = label[2].trim()
+      if (charsOf(v).length >= 6) return clipChars(v, MAX_TITLE_CHARS)
+      continue
+    }
+    const br = s.match(/^【([^】]{1,20})】\s*(.*)$/)
+    if (br) {
+      const inside = br[1].trim()
+      const rest = br[2].trim()
+      if (/^(任务来源|来源|任务编号|任务类型|派单|派单方式|模式|团队|项目|背景|验收|验收标准|优先级|简报|任务包)$/.test(inside)) {
+        continue
+      }
+      if (charsOf(rest).length >= 6) return clipChars(rest, MAX_TITLE_CHARS)
+      continue
+    }
+    if (/^(任务来源|派单方式|任务编号)\s*[:：]/.test(s)) continue
+    const clean = plainLine(s)
+    if (charsOf(clean).length < 8) continue
+    return clipChars(clean, MAX_TITLE_CHARS)
+  }
+  return clipChars(fallback || "", 40)
+}
+
+/** 汇报正文首句：跳过小标题/编号/加粗，取第一句可读内容。 */
+function firstSentence(text, max = 200) {
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    let s = plainLine(raw)
+    s = s.replace(/^(做了什么|结论|摘要|背景|修改.{0,8}文件|如何验证|验证方式|遗留问题)[:：,，\s]+/, "").trim()
+    if (isReportHeading(s)) continue
+    if (charsOf(s).length < 8) continue
+    const m = s.match(/^[\s\S]*?[。！？!?](?=\s|$)/)
+    return clipChars((m ? m[0] : s).trim(), max)
+  }
+  return ""
+}
+
+/** 去掉汇报里的 tags: 行，避免它混进摘要。 */
+function stripTagsLine(text) {
+  return String(text || "")
+    .split(/\r?\n/)
+    .filter((line) => !/^(?:[-*]\s*)?tags?\s*[:：]/i.test(line.trim()))
+    .join("\n")
+}
+
+/** worker 汇报里的一行 `tags: a, b, c`（也接受 [a, b] / 列表前缀）。 */
+function parseTags(receipt) {
+  for (const line of String(receipt || "").split(/\r?\n/)) {
+    const m = line.trim().match(/^(?:[-*]\s*)?tags?\s*[:：]\s*(.+)$/i)
+    if (!m) continue
+    const items = m[1]
+      .trim()
+      .replace(/^\[(.*)\]$/, "$1")
+      .split(/[,，、;；|]/)
+      .map((s) => s.trim().replace(/^["'`]|["'`]$/g, ""))
+      .filter(Boolean)
+    return [...new Set(items)].slice(0, 5)
+  }
+  return []
+}
+
+function bigramsOf(text) {
+  const out = new Set()
+  for (const run of String(text || "").match(/[\u4e00-\u9fff]+/g) || []) {
+    const chars = charsOf(run)
+    for (let i = 0; i + 1 < chars.length; i += 1) {
+      const bg = chars[i] + chars[i + 1]
+      if (CN_STOP.has(bg)) continue
+      // 兜底标签不要「脚的 / 的版 / 了口」这类虚词碎片。
+      if (/^[的了在和与把被是有为对从到将]$/.test(chars[i])) continue
+      if (/^[的了着过地得]$/.test(chars[i + 1])) continue
+      out.add(bg)
+    }
+  }
+  return out
+}
+
+/** 没有 tags 行时兜底：title/summary 共有的中文二字词 + ASCII 关键词 + 项目名。 */
+function fallbackTags(title, summary, project) {
+  const out = new Set()
+  for (const m of String(title || "").matchAll(/[A-Za-z][A-Za-z0-9._\/-]{2,}/g)) {
+    out.add(m[0].replace(/[._\/-]+$/, "").toLowerCase())
+  }
+  const titleBg = bigramsOf(title)
+  const summaryBg = bigramsOf(summary)
+  const shared = [...titleBg].filter((x) => summaryBg.has(x))
+  for (const tag of shared.length ? shared : [...titleBg]) {
+    if (out.size >= 5) break
+    out.add(tag)
+  }
+  if (project && out.size < 5) out.add(String(project))
+  return [...out].slice(0, 5)
+}
+
+function deriveTitle(payload) {
+  const given = String(payload.title || "").trim()
+  if (given && !looksLikeTemplateTitle(given)) return clipChars(given, MAX_TITLE_CHARS)
+  const fromPrompt = pickTaskTitle(payload.prompt || "", "")
+  if (fromPrompt) return fromPrompt
+  const fromSummary = firstSentence(payload.receipt || "", MAX_TITLE_CHARS)
+  if (fromSummary) return fromSummary
+  return clipChars(given || payload.project || "task", 40)
+}
+
+function deriveSummary(payload) {
+  const first = firstSentence(stripTagsLine(payload.receipt || ""), 200)
+  if (first) return first
+  if (payload.state === "failed" || payload.state === "timeout") {
+    const err = String(payload.error || "").replace(/\s+/g, " ").trim()
+    return err ? `失败：${clipChars(err, 160)}` : "失败：未提供原因"
+  }
+  return ""
+}
+
 function logError(hub, message) {
   const line = `${new Date().toISOString()} ${message}\n`
   const targets = [
@@ -110,9 +288,12 @@ function fromStatus(statusPath, hub) {
   const logText = st.log ? readText(st.log) : ""
   const extracted = logText ? extractReceipt(logText) : ""
   const receipt = clipBytes(extracted || logText)
+  // 出口 A 的 status.title 是会话名（tX-…）；真正的任务句在 st.task 指向的任务文件里。
+  const taskText = st.task ? readText(st.task) : ""
   return {
     project: String(st.project || "unknown"),
     title: String(st.title || ""),
+    prompt: taskText,
     sessionID: String(st.sessionID || ""),
     state: normalizeState(st.state),
     startedAt: String(st.startedAt || ""),
@@ -122,6 +303,7 @@ function fromStatus(statusPath, hub) {
     agent: String(st.agent || ""),
     hub,
     receipt,
+    error: String(st.error || ""),
     recall: st.recall && typeof st.recall === "object" ? st.recall : {},
     source: st.sessionID ? `dispatch:${st.sessionID}` : `script:${statusPath}`,
   }
@@ -129,7 +311,7 @@ function fromStatus(statusPath, hub) {
 
 function fromTask(json, hub) {
   const t = JSON.parse(json)
-  let receipt = String(t.text || t.prompt || "")
+  let receipt = String(t.text || "")
   if (t.outputPath && existsSync(t.outputPath)) {
     const full = readText(t.outputPath)
     if (full) receipt = full
@@ -138,6 +320,7 @@ function fromTask(json, hub) {
   return {
     project: String(t.project || t.target || "unknown"),
     title: String(t.title || ""),
+    prompt: String(t.prompt || t.taskText || ""),
     sessionID,
     state: normalizeState(t.state),
     startedAt: String(t.startedAt || ""),
@@ -147,6 +330,7 @@ function fromTask(json, hub) {
     agent: String(t.agent || ""),
     hub: t.hub || hub,
     receipt: clipBytes(receipt),
+    error: String(t.error || ""),
     recall: t.recall && typeof t.recall === "object" ? t.recall : {},
     source: String(t.source || (sessionID ? `dispatch:${sessionID}` : `script:task:${Date.now()}`)),
   }
@@ -236,9 +420,10 @@ function alreadyRecorded(source) {
 function writeEventCard(payload, evidence, id, now) {
   const dateText = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
   const machine = payload.machine || "local"
-  const title = Array.from(payload.title || payload.project).slice(0, 40).join("")
-  const summary = Array.from(payload.receipt.trim()).slice(0, 200).join("")
-  const truncated = Array.from(payload.receipt.trim()).length > 200
+  const title = clipChars(payload.title || payload.project, MAX_TITLE_CHARS)
+  const summary = payload.summary || clipChars(String(payload.receipt || "").replace(/\s+/g, " ").trim(), 200)
+  const truncated = charsOf(String(payload.receipt || "").trim()).length > charsOf(summary).length
+  const tags = Array.isArray(payload.tags) ? payload.tags.slice(0, 5) : []
   const body =
     `---\n` +
     `id: ${id}\n` +
@@ -246,6 +431,7 @@ function writeEventCard(payload, evidence, id, now) {
     `machine: ${machine}\n` +
     `project: ${slug(payload.project, "unknown")}\n` +
     `task: ${yamlString(title)}\n` +
+    `tags: ${yamlArray(tags)}\n` +
     `source: ${payload.source}\n` +
     `type: work_task\n` +
     `state: ${payload.state}\n` +
@@ -350,9 +536,19 @@ function main() {
     const now = new Date()
     const id = makeId(payload, now)
 
+    // T16 写时蒸馏：先定标题/摘要/标签，再落盘（失败卡也必须留痕）。
+    payload.title = deriveTitle(payload)
+    payload.summary = deriveSummary(payload)
+    payload.tags = parseTags(payload.receipt)
+    if (!payload.tags.length) payload.tags = fallbackTags(payload.title, payload.summary, payload.project)
+
+    const receiptText =
+      String(payload.receipt || "").trim() ||
+      (payload.error ? `失败：${payload.error}\n` : "")
+
     mkdirSync(join(MEM_DIR, "inbox"), { recursive: true })
     mkdirSync(join(MEM_DIR, "events"), { recursive: true })
-    writeFileSync(join(MEM_DIR, "inbox", `${id}.md`), payload.receipt, "utf8")
+    writeFileSync(join(MEM_DIR, "inbox", `${id}.md`), receiptText, "utf8")
     writeFileSync(join(MEM_DIR, "events", `${id}.md`), writeEventCard(payload, evidence, id, now), "utf8")
 
     const result = commitCard(id, payload)

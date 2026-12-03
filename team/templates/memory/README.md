@@ -98,7 +98,18 @@ node scripts/query.mjs <关键词...> [--project <项目名>] [--limit 5]
 - `projects/demo-backend.md` — 改后端前必看项目活页的坑与注意
 ```
 
-装备表优先于关键词命中；没写装备表时，纯靠任务描述关键词命中。格式见 `loadouts/_TEMPLATE.md`。
+装备表优先于关键词命中；没写装备表时，纯靠任务描述关键词命中。召回次序为 **装备表 → 坑与注意 → decisions → events**；坑卡先上，stub/泛泛事件不占位。目标项目之外的活页坑卡也会按关键词门槛参与（跨项目纪律不再丢）。格式见 `loadouts/_TEMPLATE.md`。
+
+## 写时蒸馏（T16）
+
+派单/直聊落账时，`remember.mjs` 用规则把一张卡写成「能直接用的句子」（零 LLM）：
+
+- `task` 取任务包里的自然任务句，跳过「【任务来源】…」等模板头；
+- 正文取 worker 汇报的第一句事实；失败卡把 `error` 写进正文，不留空卡；
+- frontmatter 多一行 `tags:`（worker 汇报带就收，没带就从任务句/汇报抽 3–5 个关键词兜底）；
+- 召回时 `tags` 参与匹配与排序，跨项目只认 tags 明确的场景。
+
+`doctrine.md` 是团队军规（≤500 字）：两个派单出口都会把它注入简报，与【记忆提醒】一起计入 500 字封顶。
 
 ## 冷导入历史会话（可选）
 
@@ -124,6 +135,7 @@ decisions/    L3 拍板
 playbooks/    复盘套路
 loadouts/     装备表：派单时必带的卡
 stats/        召回统计：recall-hits.jsonl（每卡被带过的记录）
+doctrine.md   团队军规（≤500 字，派单固定注入）
 private/      本机敏感内容，永不入库
 scripts/      remember.mjs / scribe.mjs / query.mjs / import-sessions.mjs / scan-secrets.mjs / setup.mjs
 ```

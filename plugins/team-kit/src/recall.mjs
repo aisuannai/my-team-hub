@@ -18,7 +18,11 @@ export const RECALL_LIMITS = Object.freeze({ maxCards: 3, maxChars: 500, timeout
 export const RECALL_TOOL_LIMITS = Object.freeze({ maxCards: 3, maxChars: 1500, timeoutMs: 2000 })
 export const RECALL_HINT = '途中需要更多旧账：跑 team-recall "<关键词>"（结果用前请核实）'
 export const RECALL_HEADER = "【记忆提醒】以下来自团队记忆库，用前请核实："
-export const RECALL_DEFAULTS = Object.freeze({ judge: "off" })
+export const RECALL_DEFAULTS = Object.freeze({ judge: "off", doctrine: false })
+export const DOCTRINE_HEADER = "【团队军规】"
+// 召回次序（T16）：装备表 → 坑与注意 → playbooks/decisions → events。
+export const RECALL_TIERS = Object.freeze({ loadout: 4, pit: 3, playbook: 2, decision: 2, event: 1, history: 0 })
+const DOCTRINE_MAX_CHARS = 420
 
 function intIn(value, min, max, fallback) {
   const n = Number(value)
@@ -134,6 +138,13 @@ function fmList(fm, key) {
     .filter(Boolean)
 }
 
+/** 读 YAML 里缩进在子节点下的字段（如 evidence.commits）。 */
+function fmIndented(fm, key) {
+  const m = String(fm || "").match(new RegExp(`^\\s+${key}:\\s*(.+)$`, "m"))
+  if (!m) return ""
+  return m[1].trim().replace(/^\[(.*)\]$/, "$1")
+}
+
 function section(body, heading) {
   const lines = String(body || "").split(/\r?\n/)
   const start = lines.findIndex((l) => new RegExp(`^##\\s*${heading}\\s*$`).test(l.trim()))
@@ -166,6 +177,107 @@ function stripEvidence(line) {
     .replace(/\(\s*`[^`]*`\s*\)\s*$/, "")
     .replace(/\s+/g, " ")
     .trim()
+}
+
+// —— T16 写时蒸馏：标题/摘要/标签都在写入端定好，召回只读不猜 ——
+
+/** 模板头 / 自动会话名不能当任务标题。 */
+export function looksLikeTemplateTitle(text) {
+  const t = String(text || "").trim()
+  if (!t) return true
+  return (
+    /^【(任务来源|来源|任务编号|任务类型|派单|派单方式|模式|团队|项目|背景|验收|优先级|简报)/.test(t) ||
+    /^(任务来源|派单方式|任务编号)\s*[:：]/.test(t) ||
+    /^tX-/.test(t) ||
+    /^team-.+-\d{13}$/.test(t)
+  )
+}
+
+function plainLine(line) {
+  return String(line || "")
+    .trim()
+    .replace(/^>+\s*/, "")
+    .replace(/^[-*+]\s+/, "")
+    .replace(/^\d+[.、)]\s*/, "")
+    .replace(/\*\*/g, "")
+    .replace(/`/g, "")
+    .trim()
+}
+
+function isReportHeading(line) {
+  return (
+    !line ||
+    /^#/.test(line) ||
+    /^【[^】]{1,12}】$/.test(line) ||
+    /^(做了什么|修改.*文件|如何验证|遗留问题|结论|摘要|背景|验证方式|改动文件|任务|目标)[:：]?$/.test(line)
+  )
+}
+
+/** 汇报正文首句：跳过小标题/编号/加粗，取第一句可读内容。 */
+export function firstSentence(text, max = 110) {
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    let s = plainLine(raw)
+    // “**做了什么** 项目里…” 这种行内小标题：去掉标签留下正文。
+    s = s.replace(/^(做了什么|结论|摘要|背景|修改.{0,8}文件|如何验证|验证方式|遗留问题)[:：,，\s]+/, "").trim()
+    if (isReportHeading(s)) continue
+    if (Array.from(s).length < 8) continue
+    const m = s.match(/^[\s\S]*?[。！？!?](?=\s|$)/)
+    return clip((m ? m[0] : s).trim(), max)
+  }
+  return ""
+}
+
+/**
+ * 从任务包/派单简报里取自然语言任务句：跳过【任务来源】等模板头、
+ * Markdown 标题、表格行，优先「任务：xxx」这类带标签的自然语句。
+ */
+export function pickTaskTitle(text, fallback = "") {
+  const lines = String(text || "").split(/\r?\n/)
+  for (let i = 0; i < lines.length && i < 40; i += 1) {
+    let s = String(lines[i] || "").trim()
+    if (!s) continue
+    if (/^```/.test(s) || /^\|/.test(s) || /^(---+|\*\*\*+)$/.test(s)) continue
+    s = s.replace(/^#+\s*/, "").replace(/^>\s*/, "").trim()
+    const label = s.match(/^(任务描述|任务内容|任务目标|任务|目标|需求|Task|Goal)\s*[:：]\s*(.+)$/i)
+    if (label) {
+      const v = label[2].trim()
+      if (Array.from(v).length >= 6) return clip(v, 60)
+      continue
+    }
+    const br = s.match(/^【([^】]{1,20})】\s*(.*)$/)
+    if (br) {
+      const inside = br[1].trim()
+      const rest = br[2].trim()
+      if (/^(任务来源|来源|任务编号|任务类型|派单|派单方式|模式|团队|项目|背景|验收|验收标准|优先级|简报|任务包)$/.test(inside)) {
+        continue
+      }
+      if (Array.from(rest).length >= 6) return clip(rest, 60)
+      continue
+    }
+    if (/^(任务来源|派单方式|任务编号)\s*[:：]/.test(s)) continue
+    const clean = plainLine(s)
+    if (Array.from(clean).length < 8) continue
+    return clip(clean, 60)
+  }
+  return clip(fallback || "", 40)
+}
+
+/** 按字符裁切但保留换行（doctrine 用）。 */
+function clipKeepLines(text, max) {
+  const chars = Array.from(String(text || ""))
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : chars.join("")
+}
+
+/** 团队军规（≤500 字），只在派单时注入，计入 500 字封顶。 */
+function readDoctrine(root) {
+  const text = readAll(join(root, "doctrine.md"))
+  if (!text) return ""
+  const { body } = splitCard(text)
+  const clean = String(body || "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/^#\s+.*$/gm, "")
+    .trim()
+  return clean ? clipKeepLines(clean, DOCTRINE_MAX_CHARS) : ""
 }
 
 /** 记忆库内相对路径 → 绝对路径；越界返回 null。 */
@@ -241,10 +353,14 @@ function cardSummary(root, rel, fallback) {
   const { fm, body } = splitCard(text)
   if (toPosix(rel).startsWith("projects/")) {
     const goal = bullets(section(body, "当前目标"))[0] || ""
-    const pitCount = bullets(section(body, "坑与注意")).length
+    const pits = bullets(section(body, "坑与注意"))
     const name = fmField(fm, "project") || basename(rel, ".md")
+    // T14 F3 / T16：装备表命中项目页时，别再只写「坑与注意 N 条」——
+    // 优先把纪律类坑（只按 PID / 绝不按进程名 / 误杀）展开成一句可执行的话。
+    const discipline = pits.find((p) => /只按|绝不按|严禁按|误杀|纪律/.test(p))
+    if (discipline) return clip(`坑与注意：${stripEvidence(discipline)}`, 110)
     const head = goal ? stripEvidence(goal) : `${name} 项目活页`
-    return clip(pitCount ? `${head}（坑与注意 ${pitCount} 条）` : head, 110)
+    return clip(pits.length ? `${head}（坑与注意 ${pits.length} 条）` : head, 110)
   }
   const title = fmField(fm, "task") || fmField(fm, "title") || headingOf(body, basename(rel, ".md"))
   if (toPosix(rel).startsWith("decisions/")) {
@@ -331,12 +447,13 @@ function collect(root, input, deadline, degraded, budget) {
         why: entry.why,
         source: "loadout",
         mandatory: true,
+        tier: RECALL_TIERS.loadout,
         score: 10_000,
       })
     }
   }
 
-  // ② decisions/：项目相关直接入候选；其余在标题 / frontmatter 级命中才读正文
+  // ② decisions/：项目相关直接入候选；其余在标题 / frontmatter / tags 级命中才读正文
   const decisionsDir = join(root, "decisions")
   for (const name of listMarkdown(decisionsDir)) {
     guard()
@@ -345,20 +462,23 @@ function collect(root, input, deadline, degraded, budget) {
     const { fm } = splitCard(head)
     const title = fmField(fm, "title") || headingOf(splitCard(head).body, basename(name, ".md"))
     const cardProject = fmField(fm, "project")
+    const tags = fmField(fm, "tags")
     const sameProject = projectKeys.some((p) => lower(cardProject) === lower(p))
     const hit = textScore(`${title}\n${fm}`, tokens)
-    if (!sameProject && hit.score < 2) continue
+    const tagHits = countMatches(tags, tokens)
+    if (!sameProject && hit.score < 2 && !tagHits.length) continue
     cards.push({
       path: toPosix(relative(root, full)),
       summary: cardSummary(root, toPosix(relative(root, full)), title),
       source: "decision",
       mandatory: false,
-      score: sameProject ? 20 + hit.score : hit.score,
+      tier: RECALL_TIERS.decision,
+      score: (sameProject ? 20 : 0) + hit.score + tagHits.length,
       date: fmField(fm, "date"),
     })
   }
 
-  // ③ playbooks/：只看标题与 frontmatter，命中才收（不读正文）
+  // ③ playbooks/：只看标题与 frontmatter/tags，命中才收（不读正文）
   const playbooksDir = join(root, "playbooks")
   for (const name of listMarkdown(playbooksDir)) {
     guard()
@@ -366,45 +486,68 @@ function collect(root, input, deadline, degraded, budget) {
     const head = readHead(full)
     const { fm, body } = splitCard(head)
     const title = fmField(fm, "title") || headingOf(body, basename(name, ".md"))
+    const tags = fmField(fm, "tags")
     const hit = textScore(`${title}\n${fm}`, tokens)
-    if (hit.score < 2) continue
+    const tagHits = countMatches(tags, tokens)
+    if (hit.score < 2 && !tagHits.length) continue
     cards.push({
       path: toPosix(relative(root, full)),
       summary: clip(stripEvidence(title), 110),
       source: "playbook",
       mandatory: false,
-      score: hit.score,
+      tier: RECALL_TIERS.playbook,
+      score: hit.score + tagHits.length,
     })
   }
 
-  // ④ 目标项目活页的「坑与注意」：只读目标项目页，逐条匹配。
-  //    团队派单时 projectKeys 含团队名 + 全部成员项目，成员项目的坑卡都会进入候选（v2-A3）。
-  for (const targetProject of projectKeys) {
-    const slug = toPosix(targetProject).replace(/[^A-Za-z0-9._\u4e00-\u9fff-]+/g, "-").replace(/^-+|-+$/g, "")
-    const rel = `projects/${slug}.md`
+  // ④ 坑与注意：目标/成员项目页优先；其余项目页也参与，靠关键词门槛防噪音（T16）。
+  //    跨项目纪律（如「只按 PID」）原来带不出来，就是因为它不在目标项目页里。
+  const projectsDir = join(root, "projects")
+  const targetProjectRels = new Set(
+    projectKeys.map((p) => {
+      const slug = toPosix(p)
+        .replace(/[^A-Za-z0-9._\u4e00-\u9fff-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+      return `projects/${slug}.md`
+    }),
+  )
+  for (const name of listMarkdown(projectsDir)) {
+    guard()
+    const rel = `projects/${name}`
+    const isTarget = targetProjectRels.has(rel)
     const full = inside(root, rel)
     if (!full) continue
-    guard()
     const textAll = readAll(full)
     const { fm, body } = splitCard(textAll)
+    const projectName = fmField(fm, "project") || basename(name, ".md")
+    const pageTags = fmField(fm, "tags")
     const pits = bullets(section(body, "坑与注意"))
     for (const pit of pits) {
       guard()
       const clean = stripEvidence(pit)
       const hit = textScore(clean, tokens)
-      if (hit.score < 2) continue
+      const tagHits = countMatches(pageTags, tokens)
+      // 目标项目：一个关键词就能进；跨项目：至少两个关键词，避免整库噪音。
+      const floor = isTarget ? 2 : 4
+      if (hit.score + tagHits.length < floor) continue
+      const prefix = isTarget ? "" : `[${projectName}] `
+      // 纪律类内容（只按 PID / 绝不按进程名 / 误杀）优先于普通坑描述（T16 排序）。
+      const discipline = /只按|绝不按|严禁按|误杀|纪律/.test(clean) ? 3 : 0
       cards.push({
         path: rel,
-        summary: clip(clean, 120),
+        summary: clip(`${prefix}${clean}`, 120),
         source: "project-pit",
         mandatory: false,
-        score: hit.score + 4, // 项目活页命中比泛泛的 event 更值钱
+        tier: RECALL_TIERS.pit,
+        score: hit.score + tagHits.length + (isTarget ? 4 : 0) + discipline,
         date: fmField(fm, "updated"),
+        crossProject: !isTarget,
       })
     }
   }
 
-  // ⑤ 最近 7 天 events/：先按文件名日期筛，再读 head 的 frontmatter/task
+  // ⑤ 最近 7 天 events/：先按文件名日期筛，再读 head（task + tags + commits + 正文首段）。
+  //    T16：只匹配 task 会漏掉「task 是模板头、事实在正文/commits 里」的真卡（19:59 页脚卡）。
   const eventsDir = join(root, "events")
   const cutoff = new Date(Date.now() - (EVENT_DAYS - 1) * 86_400_000)
   const pad = (n) => String(n).padStart(2, "0")
@@ -415,25 +558,40 @@ function collect(root, input, deadline, degraded, budget) {
     if (!dateMatch || dateMatch[1] < cutoffStamp) continue
     const full = join(eventsDir, name)
     const head = readHead(full)
-    const { fm } = splitCard(head)
+    const { fm, body } = splitCard(head)
     const task = fmField(fm, "task") || fmField(fm, "title")
     if (!task) continue
     const eventProject = fmField(fm, "project")
-    if (projectKeys.length && eventProject && !projectKeySet.has(lower(eventProject))) continue
-    const hit = textScore(task, tokens)
-    if (hit.score < 2) continue
+    const tags = fmField(fm, "tags")
+    const commits = fmIndented(fm, "commits")
+    const bodySnippet = clip(stripEvidence(body.replace(/\s+/g, " ")), 600)
+    const sameProject = !projectKeys.length || !eventProject || projectKeySet.has(lower(eventProject))
+    const tagHits = countMatches(tags, tokens)
+    // 跨项目只认 tags 明确标过的场景，避免整库串味（T16 场景标签）。
+    if (!sameProject && !tagHits.length) continue
+    // 正文弱匹配（1 分）：只命中正文一个泛词不算相关；task/tags/commits 仍按 2 分。
+    const taskHits = countMatches(task, tokens)
+    const commitHits = countMatches(commits, tokens)
+    const bodyHits = countMatches(bodySnippet, tokens)
+    const score =
+      taskHits.length * 2 + tagHits.length * 2 + commitHits.length * 2 + bodyHits.length - (sameProject ? 0 : 2)
+    if (score < 2) continue
+    const display = looksLikeTemplateTitle(task) ? firstSentence(bodySnippet) || task : task
+    const prefix = sameProject ? "" : `[${eventProject}] `
     cards.push({
       path: toPosix(relative(root, full)),
-      summary: `${dateMatch[1].slice(5)} ${clip(stripEvidence(task), 90)}`,
+      summary: `${dateMatch[1].slice(5)} ${clip(`${prefix}${stripEvidence(display)}`, 90)}`,
       source: "event",
       mandatory: false,
-      score: hit.score,
+      tier: RECALL_TIERS.event,
+      score,
       date: fmField(fm, "date") || dateMatch[1],
+      crossProject: !sameProject,
     })
   }
 
   // ⑤b 历史回补：跨周的旧账不能因为过了 7 天就永远召回不到（ex: 11-25 的 basedata 打包失败）。
-  //     总是补扫更早的 events 标题（最近的旧卡优先，最多 500 个），同分时让近期卡排前面。
+  //     总是补扫更早的 events（最近的旧卡优先，最多 500 个），同分时让近期卡排前面。
   {
     const historyMin = tokens.size <= 1 ? 2 : 4 // 单关键词查询放宽；多关键词要求至少命中两个
     const oldNames = listMarkdown(eventsDir)
@@ -448,20 +606,33 @@ function collect(root, input, deadline, degraded, budget) {
       const dateMatch = name.match(/^(\d{4}-\d{2}-\d{2})/)
       const full = join(eventsDir, name)
       const head = readHead(full)
-      const { fm } = splitCard(head)
+      const { fm, body } = splitCard(head)
       const task = fmField(fm, "task") || fmField(fm, "title")
       if (!task) continue
       const eventProject = fmField(fm, "project")
-      if (projectKeys.length && eventProject && !projectKeySet.has(lower(eventProject))) continue
-      const hit = textScore(task, tokens)
-      if (hit.score < historyMin) continue
+      const tags = fmField(fm, "tags")
+      const commits = fmIndented(fm, "commits")
+      const bodySnippet = clip(stripEvidence(body.replace(/\s+/g, " ")), 400)
+      const sameProject = !projectKeys.length || !eventProject || projectKeySet.has(lower(eventProject))
+      const tagHits = countMatches(tags, tokens)
+      if (!sameProject && !tagHits.length) continue
+      const taskHits = countMatches(task, tokens)
+      const commitHits = countMatches(commits, tokens)
+      const bodyHits = countMatches(bodySnippet, tokens)
+      const score =
+        taskHits.length * 2 + tagHits.length * 2 + commitHits.length * 2 + bodyHits.length - (sameProject ? 0 : 2)
+      if (score < historyMin) continue
+      const display = looksLikeTemplateTitle(task) ? firstSentence(bodySnippet) || task : task
+      const prefix = sameProject ? "" : `[${eventProject}] `
       cards.push({
         path: toPosix(relative(root, full)),
-        summary: `${dateMatch[1].slice(5)} ${clip(stripEvidence(task), 90)}`,
+        summary: `${dateMatch[1].slice(5)} ${clip(`${prefix}${stripEvidence(display)}`, 90)}`,
         source: "event-history",
         mandatory: false,
-        score: hit.score - 1,
+        tier: RECALL_TIERS.history,
+        score: score - 1,
         date: fmField(fm, "date") || dateMatch[1],
+        crossProject: !sameProject,
       })
     }
   }
@@ -477,6 +648,7 @@ function collect(root, input, deadline, degraded, budget) {
   }
   deduped.sort(
     (a, b) =>
+      (b.tier ?? 0) - (a.tier ?? 0) ||
       Number(b.mandatory) - Number(a.mandatory) ||
       b.score - a.score ||
       String(b.date || "").localeCompare(String(a.date || "")) ||
@@ -506,11 +678,15 @@ function prepare(memDir, input) {
     degraded: [],
     budget,
     judge: String(input.judge || RECALL_DEFAULTS.judge),
+    doctrine: false,
   }
   const degraded = new Set()
-  if (!memDir) return { failed: true, result, ranked: [], budget, hint, degraded, root: "", started }
+  if (!memDir) return { failed: true, result, ranked: [], budget, hint, degraded, root: "", started, doctrine: "" }
   const root = resolve(String(memDir))
-  if (!existsSync(root)) return { failed: true, result, ranked: [], budget, hint, degraded, root, started }
+  if (!existsSync(root)) return { failed: true, result, ranked: [], budget, hint, degraded, root, started, doctrine: "" }
+  // 团队军规：只在明确要求时注入（派单），工具版召回不占额度。
+  const doctrine = input.doctrine === true ? readDoctrine(root) : ""
+  result.doctrine = Boolean(doctrine)
 
   let ranked = []
   try {
@@ -519,26 +695,28 @@ function prepare(memDir, input) {
     result.elapsedMs = Date.now() - started
     if (String(e?.message || e).includes("timeout")) degraded.add(`timeout:${budget.timeoutMs}`)
     result.degraded = [...degraded]
-    return { failed: true, result, ranked: [], budget, hint, degraded, root, started }
+    return { failed: true, result, ranked: [], budget, hint, degraded, root, started, doctrine }
   }
   result.candidates = ranked.length
-  return { failed: false, result, ranked, budget, hint, degraded, root, started }
+  return { failed: false, result, ranked, budget, hint, degraded, root, started, doctrine }
 }
 
-/** 截断 + 组装成「记忆提醒」文本（预算 3 张 / 500 字）。 */
+/** 截断 + 组装成「记忆提醒」文本（预算 3 张 / 500 字；军规与提示行计入同一封顶）。 */
 function finalize(p, ranked) {
-  const { result, budget, hint, degraded, started } = p
+  const { result, budget, hint, degraded, started, doctrine } = p
   const picked = ranked.slice(0, budget.maxCards)
   let rows = picked.map((c) => ({ summary: c.summary, path: c.path, card: c }))
-  const build = () =>
-    RECALL_HEADER + "\n" + rows.map((r) => `- ${r.summary} — ${r.path}`).join("\n") + hint
+  let doctrineText = doctrine ? `${DOCTRINE_HEADER}\n${doctrine}` : ""
+  const headText = () => [doctrineText, rows.length ? RECALL_HEADER : ""].filter(Boolean).join("\n")
+  const build = () => [headText(), ...rows.map((r) => `- ${r.summary} — ${r.path}`)].filter(Boolean).join("\n") + hint
 
-  // 字数封顶：先截最后一条摘要，实在放不下再丢卡；提示行计入同一封顶。
+  // 字数封顶：先截最后一条摘要，实在放不下再丢卡；军规/提示行计入同一封顶。
   while (rows.length && build().length > budget.maxChars) {
     degraded.add(`chars:${budget.maxChars}`)
     const last = rows[rows.length - 1]
-    const head = RECALL_HEADER + "\n" + rows.slice(0, -1).map((r) => `- ${r.summary} — ${r.path}`).join("\n")
-    const prefix = (rows.length > 1 ? head + "\n" : head).length + hint.length
+    const prev = rows.slice(0, -1).map((r) => `- ${r.summary} — ${r.path}`)
+    const prefixText = [headText(), ...prev].filter(Boolean).join("\n")
+    const prefix = (prev.length ? prefixText + "\n" : prefixText).length + hint.length
     const room = budget.maxChars - prefix - 2 - 3 - last.path.length
     if (room >= 16) {
       last.summary = clip(last.summary, room - 1)
@@ -547,8 +725,14 @@ function finalize(p, ranked) {
     }
     rows.pop()
   }
+  // 极端兜底：军规本身超预算时只保留能放下的部分（仍优先保住军规）。
+  if (build().length > budget.maxChars) {
+    degraded.add(`chars:${budget.maxChars}`)
+    const room = budget.maxChars - hint.length - RECALL_HEADER.length - DOCTRINE_HEADER.length - 3
+    doctrineText = room > 24 ? `${DOCTRINE_HEADER}\n${clipKeepLines(doctrine, room)}` : ""
+  }
 
-  if (!rows.length) {
+  if (!rows.length && !doctrineText) {
     result.elapsedMs = Date.now() - started
     result.degraded = [...degraded]
     return result
@@ -560,6 +744,7 @@ function finalize(p, ranked) {
     summary: r.card.summary,
     source: r.card.source,
     mandatory: r.card.mandatory,
+    tier: r.card.tier ?? 0,
     score: r.card.score,
   }))
   result.elapsedMs = Date.now() - started

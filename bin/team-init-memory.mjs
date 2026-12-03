@@ -39,7 +39,7 @@ const DIRS = [
   "stats",
 ]
 const EMPTY_DIRS = ["inbox/archive", "inbox/drafts", "events", "digest", "decisions", "playbooks"]
-const TOP_FILES = ["README.md", ".gitignore"]
+const TOP_FILES = ["README.md", "doctrine.md", ".gitignore"]
 const SCRIPT_FILES = [
   "remember.mjs",
   "query.mjs",

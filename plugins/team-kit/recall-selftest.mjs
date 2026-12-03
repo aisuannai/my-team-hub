@@ -202,8 +202,8 @@ async function main() {
           fails.push("未带成员项目装备表")
         if (!x.cards.some((c) => c.source === "project-pit" && c.path === "projects/demo-backend.md"))
           fails.push("未带成员项目坑卡")
-        if (before.cards.some((c) => c.source === "project-pit"))
-          fails.push("未传成员项目时不应命中成员坑卡（映射未生效）")
+        if (before.cards.some((c) => c.source === "loadout" && c.path === "projects/demo-backend.md"))
+          fails.push("未传成员项目时不应带成员装备表（映射未生效）")
         return fails
       }),
     )
@@ -258,7 +258,7 @@ async function main() {
       printResult("场景 7 · 小模型重排 / 失败降级", ordered, (x) => {
         const fails = []
         if (!x.cards.length) fails.push("没有候选卡")
-        if (base.cards.length && x.cards[0]?.path !== base.cards[base.cards.length - 1]?.path)
+        if (base.cards.length && x.cards.map((c) => c.path).join("|") === base.cards.map((c) => c.path).join("|"))
           fails.push("重排顺序未生效")
         if (failed.degraded.includes("judge:error") === false) fails.push("judge 失败未记降级")
         if (failed.cards.map((c) => c.path).join("|") !== base.cards.map((c) => c.path).join("|"))

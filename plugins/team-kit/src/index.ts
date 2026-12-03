@@ -673,6 +673,7 @@ export default Plugin.define({
                 }
               }
               let prompt = String(task.prompt || "")
+              const rawPrompt = prompt
               if (task.format === "json") {
                 prompt += "\n\n只输出一个合法 JSON 对象，不要 Markdown 代码围栏，不要解释。"
               } else if (task.format === "patch") {
@@ -692,6 +693,7 @@ export default Plugin.define({
                     ...(recallProjects.length ? { projects: recallProjects } : {}),
                     bot: agent,
                     text: String(task.prompt || ""),
+                    doctrine: true,
                     judge: memoryCfg.recall.judge,
                     ...(judgeFn ? { judgeFn, judgeTimeoutMs: memoryCfg.recall.judgeTimeoutMs } : {}),
                     hint: true,
@@ -809,7 +811,9 @@ export default Plugin.define({
               const hookPayload = (extra: Record<string, any>) => ({
                 project: target,
                 kind: teamName ? "team" : "project",
+                // T16：title 只是兜底；remember.mjs 会跳过模板头，从 prompt/任务句重新取。
                 title: prompt.split(/\r?\n/)[0].slice(0, 40),
+                prompt: rawPrompt,
                 startedAt: new Date(started).toISOString(),
                 workdir: directory,
                 recall: recallInfo,
@@ -828,6 +832,7 @@ export default Plugin.define({
                       agent,
                       state: locked.value.state,
                       text: String(locked.value.text || ""),
+                      error: String(locked.value.error || ""),
                       outputPath: locked.value.outputPath || "",
                       source: locked.value.sessionID ? `dispatch:${locked.value.sessionID}` : "",
                     }),
@@ -846,6 +851,7 @@ export default Plugin.define({
                         agent,
                         state: result.state,
                         text: String(result.text || ""),
+                        error: String(result.error || ""),
                         outputPath: result.outputPath || "",
                         source: `dispatch:${sessionID}`,
                       }),

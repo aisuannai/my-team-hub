@@ -239,6 +239,7 @@ async function recallForDispatch(project, agent, text, projects = []) {
       ...(projects.length ? { projects } : {}),
       bot: agent,
       text,
+      doctrine: true,
       judge: mem.recall?.judge,
       ...(judgeFn ? { judgeFn, judgeTimeoutMs: mem.recall?.judgeTimeoutMs } : {}),
       hint: true,
