@@ -56,42 +56,6 @@ export const TeamKit = Rpc.define({
       output: { type: "object" },
     },
 
-    // —— 记忆面板（只读窗口 + 唯一写操作：拍板入库）——
-    // 一次取齐五块数据：今日流水、项目活页、待拍板草稿、存疑卡、库状态。
-    memoryOverview: {
-      input: emptyObject,
-      output: { type: "object" },
-    },
-    // 读单张卡片全文（项目活页 / 事件卡），path 为记忆库内相对路径。
-    memoryCard: {
-      input: {
-        type: "object",
-        properties: { path: { type: "string" } },
-        required: ["path"],
-        additionalProperties: false,
-      },
-      output: { type: "object" },
-    },
-    // 历史检索：对齐 query.mjs 的打分口径，默认 top 5。
-    memorySearch: {
-      input: {
-        type: "object",
-        properties: { query: { type: "string" }, limit: { type: "number" } },
-        required: ["query"],
-        additionalProperties: false,
-      },
-      output: { type: "object" },
-    },
-    // 拍板转正：inbox/drafts/<name> → decisions/ 并 git commit（面板唯一写操作）。
-    memoryApprove: {
-      input: {
-        type: "object",
-        properties: { name: { type: "string" } },
-        required: ["name"],
-        additionalProperties: false,
-      },
-      output: { type: "object" },
-    },
   },
   events: {},
 })

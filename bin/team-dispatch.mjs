@@ -17,7 +17,6 @@
  */
 import { spawn, spawnSync } from "node:child_process"
 import {
-  appendFileSync,
   createWriteStream,
   existsSync,
   mkdirSync,
@@ -28,11 +27,10 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs"
-import { dirname, isAbsolute, join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { tmpdir } from "node:os"
 import { randomBytes } from "node:crypto"
-import { buildRecallBlockAsync, makeHttpJudge } from "../plugins/team-kit/src/recall.mjs"
 
 const SELF = fileURLToPath(import.meta.url)
 const HUB_DIR = resolve(dirname(SELF), "..")
@@ -65,12 +63,7 @@ const HELP = `用法: node bin/team-dispatch.mjs <项目名|团队名> <任务�
 
 产物:
   日志与 status.json 默认写到系统临时目录下的 opencode/dispatch/
-  可用环境变量 TEAM_DISPATCH_LOG_DIR 覆盖。
-
-记忆:
-  派单前按记忆库 loadouts/ + 关键词附「记忆提醒」（最多 3 卡 / 500 字 / 2 秒）；
-  失败或超时静默跳过，不影响派发。记忆库位置优先级：
-  TEAM_MEMORY_DIR > hub .opencode/opencode.json 的 options.memory.dir。`
+  可用环境变量 TEAM_DISPATCH_LOG_DIR 覆盖。`
 
 function die(msg, code = 1) {
   console.error(`team-dispatch: ${msg}`)
@@ -179,113 +172,8 @@ function readProjectModel(dir) {
   return { model: "", file: "" }
 }
 
-/** 机器本地的记忆库配置：TEAM_MEMORY_DIR > hub .opencode/opencode.json 的 options.memory。 */
-function readMemoryConfig() {
-  const recallOf = (src) => ({
-    judge: src && typeof src.judge === "string" && src.judge.trim() ? src.judge.trim() : "off",
-    judgeUrl: String(src?.judgeUrl || "").trim(),
-    judgeModel: String(src?.judgeModel || "").trim(),
-    judgeKeyEnv: String(src?.judgeKeyEnv || "").trim(),
-    judgeTimeoutMs: Math.max(200, Math.min(10_000, Number(src?.judgeTimeoutMs) || 1500)),
-  })
-  const envDir = String(process.env.TEAM_MEMORY_DIR || "").trim()
-  if (envDir) {
-    return {
-      dir: isAbsolute(envDir) ? envDir : resolve(HUB_DIR, envDir),
-      machine: "env",
-      recall: { judge: "off", judgeUrl: "", judgeModel: "", judgeKeyEnv: "", judgeTimeoutMs: 1500 },
-    }
-  }
-  const candidates = [
-    join(HUB_DIR, ".opencode", "opencode.json"),
-    join(HUB_DIR, ".opencode", "opencode.jsonc"),
-    join(HUB_DIR, "opencode.json"),
-  ]
-  for (const path of candidates) {
-    if (!existsSync(path)) continue
-    const r = readJsonc(path)
-    if (!r.ok) continue
-    const mem = r.value?.options?.memory
-    if (mem && typeof mem.dir === "string" && mem.dir.trim()) {
-      const dir = mem.dir.trim()
-      return {
-        dir: isAbsolute(dir) ? dir : resolve(HUB_DIR, dir),
-        machine: String(mem.machine || "windows-home"),
-        recall: recallOf(r.value?.options?.recall),
-      }
-    }
-  }
-  return null
-}
 
-const EMPTY_RECALL = { markdown: "", cards: [], candidates: 0, elapsedMs: 0, degraded: [] }
 
-/** 装备式召回：失败/超时静默为空，派单不依赖它。团队派单传成员项目清单（v2-A3）。 */
-async function recallForDispatch(project, agent, text, projects = []) {
-  try {
-    const mem = readMemoryConfig()
-    if (!mem) return EMPTY_RECALL
-    const judgeFn =
-      mem.recall?.judge === "http" && mem.recall?.judgeUrl
-        ? makeHttpJudge({
-            url: mem.recall.judgeUrl,
-            model: mem.recall.judgeModel,
-            keyEnv: mem.recall.judgeKeyEnv,
-            timeoutMs: mem.recall.judgeTimeoutMs,
-          })
-        : null
-    const r = await buildRecallBlockAsync(mem.dir, {
-      project,
-      ...(projects.length ? { projects } : {}),
-      bot: agent,
-      text,
-      doctrine: true,
-      judge: mem.recall?.judge,
-      ...(judgeFn ? { judgeFn, judgeTimeoutMs: mem.recall?.judgeTimeoutMs } : {}),
-      hint: true,
-    })
-    return {
-      markdown: r.markdown,
-      cards: r.cards,
-      candidates: r.candidates,
-      elapsedMs: r.elapsedMs,
-      degraded: r.degraded,
-    }
-  } catch (e) {
-    appendHookError(`召回异常：${e?.stack || e}`)
-    return EMPTY_RECALL
-  }
-}
-
-function appendHookError(message) {
-  try {
-    mkdirSync(join(HUB_DIR, ".opencode"), { recursive: true })
-    appendFileSync(join(HUB_DIR, ".opencode", "hook-error.log"), `${new Date().toISOString()} ${message}\n`, "utf8")
-  } catch {}
-}
-
-/** fire-and-forget：记忆钩子，失败不影响派发。 */
-function fireMemoryHook(statusPath) {
-  try {
-    const mem = readMemoryConfig()
-    if (!mem) return
-    const script = join(mem.dir, "scripts", "remember.mjs")
-    if (!existsSync(script)) {
-      appendHookError(`remember.mjs 不存在：${script}`)
-      return
-    }
-    const hook = spawn(process.execPath, [script, "--status", statusPath, "--hub", HUB_DIR], {
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
-      cwd: HUB_DIR,
-    })
-    hook.on("error", (e) => appendHookError(`spawn 失败：${String(e)}`))
-    hook.unref()
-  } catch (e) {
-    appendHookError(`记忆钩子异常：${e?.stack || e}`)
-  }
-}
 
 function listModels() {
   const r = spawnSync(OPENCODE_BIN, ["models"], {
@@ -430,7 +318,6 @@ function runJob(job, opts = {}) {
         endedAt: new Date().toISOString(),
         sessionID: sessionID || null,
       })
-      fireMemoryHook(job.status)
       resolvePromise(127)
       return
     }
@@ -477,7 +364,6 @@ function runJob(job, opts = {}) {
         endedAt: new Date().toISOString(),
         sessionID: sessionID || null,
       })
-      fireMemoryHook(job.status)
       resolvePromise(127)
     })
 
@@ -495,7 +381,6 @@ function runJob(job, opts = {}) {
         endedAt: new Date().toISOString(),
         sessionID: sessionID || null,
       })
-      fireMemoryHook(job.status)
       resolvePromise(exitCode)
     })
   })
@@ -660,15 +545,6 @@ async function main() {
     if (!stdinText.trim()) die("stdin 任务正文为空")
   }
 
-  // 派单前装备式召回：读记忆库文件拼「记忆提醒」，失败/超时静默跳过。
-  // 提醒块含换行，不塞命令行（Windows cmd 会拆行），改为运行时追加到任务文件副本。
-  const taskText = taskfile === "-" ? stdinText : readFileSync(absTask, "utf8")
-  const recall = await recallForDispatch(
-    project,
-    runAgent,
-    taskText,
-    isTeam && Array.isArray(entry.projects) ? entry.projects.map(String) : [],
-  )
 
   const runArgs = buildArgs({
     agent: runAgent,
@@ -688,14 +564,6 @@ async function main() {
     if (sessionID) console.log(`续聊:   ${sessionID}`)
     console.log(`命令:   ${formatCommand(runArgs, workdir)}`)
     console.log(`状态:   ${join(LOG_DIR, `${safeKey(project)}-<时间戳>-<随机>.status.json`)}`)
-    if (recall.markdown) {
-      console.log(`记忆提醒: ${recall.cards.length} 张卡，召回 ${recall.elapsedMs}ms`)
-      console.log(recall.markdown.split("\n").map((line) => `  ${line}`).join("\n"))
-      console.log(`简报: 运行时追加到任务文件副本，原文件 ${taskfile === "-" ? "（stdin）" : absTask} 不改`)
-    } else {
-      console.log(`记忆提醒: 无（召回 ${recall.elapsedMs}ms）`)
-    }
-    if (recall.degraded.length) console.log(`召回降级: ${recall.degraded.join(", ")}`)
     process.exit(0)
   }
 
@@ -709,10 +577,6 @@ async function main() {
   if (taskfile === "-") {
     taskPath = join(LOG_DIR, `${base}.task.md`)
     writeFileSync(taskPath, stdinText, "utf8")
-  }
-  if (recall.markdown) {
-    taskPath = join(LOG_DIR, `${base}.task.md`)
-    writeFileSync(taskPath, `${taskText.replace(/\s+$/, "")}\n\n${recall.markdown}\n`, "utf8")
   }
 
   const args = buildArgs({
@@ -738,11 +602,6 @@ async function main() {
     log: logPath,
     status: statusPath,
     resumeOf: sessionID || null,
-    recall: {
-      cards: recall.cards.map((c) => c.path),
-      elapsedMs: recall.elapsedMs,
-      degraded: recall.degraded,
-    },
   }
 
   if (waitMode) {

@@ -13,15 +13,6 @@ permissions:
     resource: "node bin/team-dispatch.mjs *"
     effect: allow
   - action: shell
-    resource: "node bin/team-init-memory.mjs *"
-    effect: allow
-  - action: shell
-    resource: "node *scripts/query.mjs*"
-    effect: allow
-  - action: shell
-    resource: "node *scripts/import-sessions.mjs*"
-    effect: allow
-  - action: shell
     resource: "git push *"
     effect: deny
   - action: subagent
@@ -29,9 +20,6 @@ permissions:
     effect: deny
   - action: subagent
     resource: "explore"
-    effect: allow
-  - action: subagent
-    resource: "scribe"
     effect: allow
 ---
 
