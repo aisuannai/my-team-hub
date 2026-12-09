@@ -10,7 +10,7 @@
 - 每个项目**恰好归属一个执行团队**（见 `team/registry.json`）；hub 不给 worker 派活
 - 团队头可依项目 `README` / 目录结构 / `git log`（提交信息）直答进度查询，绝不读实现代码；要更细的内容就派 worker 查询单
 - 任务包必须自包含；长任务包写临时 md 文件用 `--file` 附件派发
-- **派单一律走 `node bin/team-dispatch.mjs`，禁止裸 `opencode run`**：worker 按「项目 `.opencode` 配置的 model > `registry.json` 的 `projects.<项目>.model`」，团队头按 `teams.<团队>.model`（缺省回落 hub 配置）解析并显式传 `--model`；都没有时**直接报错**（不回落免费模型）。改模型用 `/team/model <项目或团队> <provider/model>`
+- **派发优先走插件工具 `team.dispatch`，禁止裸 `opencode run`**：模型按「registry（`/team/model` / GUI 选定）> 项目 `.opencode` 默认值」解析，团队按「`teams.<团队>.model` > hub 配置」；解析不到直接报错，不回落免费模型。插件不可用、或需要 detached 存活时，用 `node bin/team-dispatch.mjs` 兜底（同一套解析）。改模型用 `/team/model <项目或团队> <provider/model>`
 - 团队头与 worker 的会话互不可见；协作产物经上级中转
 - 高危操作（删除文件、git push、安装依赖）先经用户确认再执行
 - 团队注册表是单一事实来源：`team/registry.json`（由 team-kit 插件自动注入每个会话上下文；变更用 `team_registry` 工具，不要手改）

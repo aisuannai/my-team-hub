@@ -1,17 +1,54 @@
 {
   "name": "opencode-team-kit",
-  "version": "1.0.0",
-  "private": true,
+  "version": "1.1.0",
+  "description": "OpenCode 多 agent 团队协作 Kit：一个 hub 入口，按项目/团队派发任务；任意目录可用 /team/setup 初始化成 hub。",
   "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "multi-agent",
+    "orchestrator",
+    "team"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./rpc": "./src/rpc.ts",
+    "./tui": "./src/tui.tsx",
     "./gui-experimental": "./dist/gui-experimental.cjs"
   },
-  "dependencies": {
-    "@opencode/plugin": "latest"
+  "files": [
+    "src",
+    "dist",
+    "templates",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "vite build",
+    "test": "node setup-selftest.mjs && node model-selftest.mjs && node dispatch-error-selftest.mjs && node runlog-selftest.mjs",
+    "sync-templates": "node scripts/sync-templates.mjs",
+    "check-templates": "node scripts/sync-templates.mjs --check"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.4.3",
+    "@opentui/solid": ">=0.8.0",
+    "effect": "^4.0.0",
+    "solid-js": ">=1.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@opentui/solid": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    }
   },
   "devDependencies": {
+    "@opencode/plugin": "2.4.3",
+    "effect": "4.1.0",
     "solid-js": "^1.9.0",
     "vite": "^7.0.0",
     "vite-plugin-solid": "^2.11.0"

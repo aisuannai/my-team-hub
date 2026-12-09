@@ -4,8 +4,8 @@
  *
  * 设计目标：不依赖 bash / setsid / python3 / /tmp，Windows 原生可用。
  * 语义对齐旧版 bin/team-dispatch：
- *   - 模型解析：项目 .opencode 配置 > registry.projects.<项目>.model
- *     团队头：hub 配置 > registry.teams.<团队>.model
+ *   - 模型解析：registry.projects.<项目>.model（hub/GUI 选定）> 项目 .opencode 配置
+ *     团队头：registry.teams.<团队>.model > hub 配置
  *   - 没有模型直接报错，绝不回落免费默认模型
  *   - --dry-run 只打印解析结果
  *   - --wait 前台等待，--timeout 配 --wait
@@ -31,9 +31,12 @@ import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { tmpdir } from "node:os"
 import { randomBytes } from "node:crypto"
+import { loadKitModule } from "./kit-root.mjs"
 
 const SELF = fileURLToPath(import.meta.url)
 const HUB_DIR = resolve(dirname(SELF), "..")
+const { resolveModel, stripJsonc } = await loadKitModule(HUB_DIR, "src/model.mjs")
+const { appendRunRecord } = await loadKitModule(HUB_DIR, "src/runs.mjs")
 const REGISTRY = join(HUB_DIR, "team", "registry.json")
 const IS_WIN = process.platform === "win32"
 const OPENCODE_BIN = process.env.OPENCODE_BIN || (IS_WIN ? "opencode.cmd" : "opencode")
@@ -57,8 +60,8 @@ const HELP = `用法: node bin/team-dispatch.mjs <项目名|团队名> <任务�
   -h, --help       显示本帮助
 
 模型优先级:
-  项目：项目 .opencode 配置的 model > registry.projects.<项目>.model
-  团队：hub .opencode 配置的 model > registry.teams.<团队>.model
+  项目：registry.projects.<项目>.model（hub/GUI 选定）> 项目 .opencode 配置的 model
+  团队：registry.teams.<团队>.model > hub .opencode 配置的 model
   两处都没有 → 报错退出，不会回落到免费模型。
 
 产物:
@@ -70,64 +73,8 @@ function die(msg, code = 1) {
   process.exit(code)
 }
 
-/** 去掉 JSONC 的注释与尾逗号；只在字符串外生效，避免误伤 URL / 正则。 */
-function stripJsonc(text) {
-  let out = ""
-  let i = 0
-  let inString = false
-  let escaped = false
-  let inLine = false
-  let inBlock = false
-  while (i < text.length) {
-    const ch = text[i]
-    const next = text[i + 1]
-    if (inLine) {
-      if (ch === "\n") {
-        inLine = false
-        out += ch
-      }
-      i += 1
-      continue
-    }
-    if (inBlock) {
-      if (ch === "*" && next === "/") {
-        inBlock = false
-        i += 2
-        continue
-      }
-      i += 1
-      continue
-    }
-    if (inString) {
-      out += ch
-      if (escaped) escaped = false
-      else if (ch === "\\") escaped = true
-      else if (ch === '"') inString = false
-      i += 1
-      continue
-    }
-    if (ch === '"') {
-      inString = true
-      out += ch
-      i += 1
-      continue
-    }
-    if (ch === "/" && next === "/") {
-      inLine = true
-      i += 2
-      continue
-    }
-    if (ch === "/" && next === "*") {
-      inBlock = true
-      i += 2
-      continue
-    }
-    out += ch
-    i += 1
-  }
-  return out.replace(/,\s*([}\]])/g, "$1")
-}
-
+// stripJsonc / normalizeModel / 项目配置解析都改由 plugins/team-kit/src/model.mjs 提供，
+// 保证 CLI 与插件 team.dispatch 用同一套优先级（见 PLAN-dispatch-convergence.md）。
 function readJsonc(path) {
   try {
     return { ok: true, value: JSON.parse(stripJsonc(readFileSync(path, "utf8"))) }
@@ -145,31 +92,14 @@ function loadRegistry() {
   return r.value
 }
 
-function normalizeModel(v) {
-  if (typeof v === "string") return v.trim()
-  if (v && typeof v === "object") {
-    const base = [v.providerID, v.model ?? v.id].filter(Boolean).join("/")
-    const variant = typeof v.variant === "string" && v.variant && v.variant !== "default" ? `#${v.variant}` : ""
-    return base ? base + variant : ""
-  }
-  return ""
-}
-
-function readProjectModel(dir) {
-  const candidates = [
-    join(dir, ".opencode", "opencode.json"),
-    join(dir, ".opencode", "opencode.jsonc"),
-    join(dir, "opencode.json"),
-    join(dir, "opencode.jsonc"),
-  ]
-  for (const path of candidates) {
-    if (!existsSync(path)) continue
-    const r = readJsonc(path)
-    if (!r.ok) die(`项目配置解析失败：${path}\n${r.error}`)
-    const model = normalizeModel(r.value?.model)
-    if (model) return { model, file: path }
-  }
-  return { model: "", file: "" }
+/** best-effort 失败摘要：日志里最后一条非空行，截断到 240 字。 */
+function lastNonEmptyLine(text) {
+  const lines = String(text || "")
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const last = lines[lines.length - 1] || ""
+  return last.length > 240 ? `${last.slice(0, 239)}…` : last
 }
 
 
@@ -298,6 +228,26 @@ function runJob(job, opts = {}) {
     const startedAt = new Date().toISOString()
     updateStatus(job.status, { ...job.meta, state: "running", startedAt, pid: null, sessionID: sessionID || null })
 
+    // 运行记录：CLI 与插件写同一份 team/dispatch-out/runs.jsonl（best-effort）。
+    // 返回 Promise：调用方要等落盘完再 resolve/exit，否则 wait 模式会提前退出丢记录。
+    const recordRun = ({ state, exitCode, endedAt, error }) =>
+      appendRunRecord(HUB_DIR, {
+        mode: job.meta.mode,
+        target: job.meta.project,
+        agent: job.meta.agent,
+        model: job.meta.model,
+        modelSource: job.meta.modelSource,
+        title: job.meta.title,
+        sessionID: sessionID || null,
+        state,
+        elapsedMs: Date.parse(endedAt) - Date.parse(startedAt),
+        exitCode,
+        timedOut,
+        error: state === "failed" ? error || null : null,
+        log: job.log,
+        status: job.status,
+      }).catch(() => {})
+
     let child
     try {
       child = spawnCli(job.args, {
@@ -309,16 +259,19 @@ function runJob(job, opts = {}) {
       })
     } catch (e) {
       out.end()
+      const endedAt = new Date().toISOString()
       updateStatus(job.status, {
         ...job.meta,
         state: "failed",
         exitCode: 127,
         error: String(e),
         startedAt,
-        endedAt: new Date().toISOString(),
+        endedAt,
         sessionID: sessionID || null,
       })
-      resolvePromise(127)
+      recordRun({ state: "failed", exitCode: 127, endedAt, error: String(e) }).finally(() =>
+        resolvePromise(127),
+      )
       return
     }
 
@@ -355,16 +308,19 @@ function runJob(job, opts = {}) {
     child.on("error", (e) => {
       if (timer) clearTimeout(timer)
       out.end()
+      const endedAt = new Date().toISOString()
       updateStatus(job.status, {
         ...job.meta,
         state: "failed",
         exitCode: 127,
         error: String(e),
         startedAt,
-        endedAt: new Date().toISOString(),
+        endedAt,
         sessionID: sessionID || null,
       })
-      resolvePromise(127)
+      recordRun({ state: "failed", exitCode: 127, endedAt, error: String(e) }).finally(() =>
+        resolvePromise(127),
+      )
     })
 
     child.on("close", (code, signal) => {
@@ -372,16 +328,19 @@ function runJob(job, opts = {}) {
       out.end()
       const exitCode = typeof code === "number" ? code : signal ? 1 : 0
       const state = timedOut ? "timeout" : exitCode === 0 ? "succeeded" : "failed"
+      const endedAt = new Date().toISOString()
       updateStatus(job.status, {
         ...job.meta,
         state,
         exitCode,
         signal: signal || null,
         timedOut,
-        endedAt: new Date().toISOString(),
+        endedAt,
         sessionID: sessionID || null,
       })
-      resolvePromise(exitCode)
+      recordRun({ state, exitCode, endedAt, error: lastNonEmptyLine(tail) }).finally(() =>
+        resolvePromise(exitCode),
+      )
     })
   })
 }
@@ -501,27 +460,26 @@ async function main() {
   const workdir = isTeam ? HUB_DIR : resolve(HUB_DIR, String(entry.directory || ""))
   if (!existsSync(workdir)) die(`工作目录不存在：${workdir}`)
 
-  const cfg = readProjectModel(workdir)
-  const entryModel = normalizeModel(isTeam ? entry.model : entry.model)
-  const model = modelOverride.trim() || cfg.model || entryModel
-  const modelSource = modelOverride.trim()
-    ? "命令行 --model"
-    : cfg.model
-      ? "项目配置"
-      : entryModel
-        ? isTeam
-          ? `teams.${project}.model`
-          : `projects.${project}.model`
-        : "无"
+  const resolved = resolveModel({
+    mode: isTeam ? "team" : "project",
+    projectDir: workdir,
+    hubDir: HUB_DIR,
+    registryModel: entry.model,
+    override: modelOverride,
+  })
+  const model = resolved.model
+  const modelSource = resolved.source
 
   if (!model) {
+    const detail = resolved.error ? `\n配置解析失败：${resolved.file}\n${resolved.error}` : ""
     die(
       (isTeam ? `团队 ${project}` : `项目 ${project}`) +
-        ` 未配置模型：项目 .opencode 配置与注册表都没有 model。\n` +
+        ` 未配置模型：任务参数 / registry / ${isTeam ? "hub .opencode 配置" : "项目 .opencode 配置"} 都没有 model。\n` +
         (isTeam
           ? `请先执行：/team/model ${project} <provider/model>（或 team_registry action=model team=${project}）`
           : `请先执行：/team/model ${project} <provider/model>（或用 team_registry action=model）`) +
-        `\n不会回落到默认免费模型。`,
+        `\n不会回落到默认免费模型。` +
+        detail,
     )
   }
 
@@ -558,7 +516,7 @@ async function main() {
   if (dryRun) {
     console.log(`项目/团队: ${project}${isTeam ? "（团队）" : ""}`)
     console.log(`目录:   ${workdir}`)
-    console.log(`模型:   ${model}（来源：${modelSource}）`)
+    console.log(`模型:   ${model}（来源：${modelSource}${resolved.file ? `，${resolved.file}` : ""}）`)
     console.log(`Agent:  ${runAgent}`)
     console.log(`标题:   ${runTitle}`)
     if (sessionID) console.log(`续聊:   ${sessionID}`)

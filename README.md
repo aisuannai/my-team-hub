@@ -37,11 +37,27 @@ my-team-hub 把这三件事分别用「星型派发 + 三层隔离」「每项�
 | 换电脑重来 | 手工复制一堆配置 | 照 INSTALL 走，一条命令重建注册表 |
 | 被模型绑死 | 默认模型写死在某处 | 模型不预设，按项目/团队分别解析 |
 
-## 快速上手（三步）
+## 快速上手（两种起点）
 
-1. **克隆并启动**：`git clone <本仓库地址> && cd <目录> && opencode`，首次用 `/models` 登录你的 provider。
-2. **建档**：复制 `team/registry.example.json` 为 `team/registry.json`，然后 `/team/add-project <项目路径>` 逐个接入，`/team/new <团队> <项目...>` 建团队头，`/team/verify` 验收。
-3. **说人话**：对 orchestrator 说「后端加 xx 接口，前端调用它」，剩下的拆单、派发、中转、汇总全自动。
+**方式 A：装成插件（推荐，任意目录都能成 hub）**
+
+```bash
+opencode plugin add opencode-team-kit
+```
+
+打开任意目录，执行 `/team/setup`，然后 `/team/add-project <路径>` 接入项目。
+
+> 包尚未发布时，`opencode plugin add` 会找不到；先在 `plugins/team-kit` 执行 `npm publish`，或先用方式 B。
+
+**方式 B：克隆本仓库当 hub**
+
+```bash
+git clone <本仓库地址> <你的目录>
+cd <你的目录>
+opencode
+```
+
+首次用 `/models` 登录 provider，然后按 `/team/add-project` → `/team/new` → `/team/verify` 建档。完整步骤见 [INSTALL.md](INSTALL.md)。
 
 ## 架构：星型派发 + 项目隔离
 
@@ -87,6 +103,8 @@ orchestrator（hub 总管，mode: primary）—— 平台不是厨房
 
 | 命令 | 用途 |
 | --- | --- |
+| `/team/setup` | 把当前目录初始化成 hub（插件安装时用；GUI 面板同款按钮） |
+| `/team-panel` / `Ctrl+X T` | 打开 TUI 的总览面板（当前目录 / 项目 / 用量 / 最近派发） |
 | `/team/add-project <路径>` | 接入新项目：生成子项目四件套、按需配 MCP（pin 版本）、git init、登记注册表、跑隔离探测验收 |
 | `/team/remove-project <名>` | 移除登记（目录默认保留） |
 | `/team/manage <项目>` | 调整子项目的 skill / MCP（新增 MCP 必须 pin 具体版本号） |
@@ -102,7 +120,10 @@ orchestrator（hub 总管，mode: primary）—— 平台不是厨房
 - 「后端加 xx 接口，前端调用它」→ 拆单、派发、中转、汇总全自动
 - 「学到哪了 / 接口什么样」→ 转成查询任务单，团队头只凭 README / git log 作答，不派 worker 读代码
 - 大任务完成后的汇报固定为四项：**做了什么 / 文件清单 / 如何验证 / 遗留问题**
-- 派发优先走插件工具 `team.dispatch`（进程内开 session、可并发、直接拿结构化结果）；CLI `node bin/team-dispatch.mjs` 兜底（Windows 原生，不依赖 bash）；日志与 `status.json` 在系统临时目录，续聊用 `sessionID` / `--resume`
+- 派发默认走插件 `team.dispatch`：长任务用 `wait:false`，完成后回执自动作为合成消息回到当前会话；同项目/同团队自动排队，默认并发 2。
+- CLI `node bin/team-dispatch.mjs` 是兜底：`--dry-run`、插件不可用、或需要 detached 进程在 hub 重启后继续跑时使用。
+- 两者共用同一套模型解析：项目优先用 registry（hub/GUI 选定），未选定才回落项目 `.opencode` 默认值；团队「`teams.model` > hub 配置」；解析不到直接报错。
+- 运行记录在 `team/dispatch-out/runs.jsonl`（本机数据，不入库），`node bin/team-status.mjs` 可查。
 
 ## 目录结构
 
@@ -111,6 +132,7 @@ orchestrator（hub 总管，mode: primary）—— 平台不是厨房
 ├── INSTALL.md                 # 新电脑部署指南
 ├── TEST_PLAN.md               # 隔离与协作链路的完整验收记录
 ├── bin/team-dispatch.mjs      # 跨平台派发器（模型解析 / status.json / --resume）
+├── bin/team-status.mjs        # 只读：派发运行记录汇总
 ├── bin/team-dispatch          # 旧版 bash 派发器（仅 Unix 保留）
 ├── .opencode/
 │   ├── agents/orchestrator.md # hub 总管 agent 定义（权限基线；路由只认注册表注入）
@@ -118,6 +140,12 @@ orchestrator（hub 总管，mode: primary）—— 平台不是厨房
 │   ├── commands/team/         # /team 命令组
 │   └── skills/team-ops/       # 团队操作手册（铁律 + 操作清单）
 ├── plugins/team-kit/          # Desktop GUI（Team 面板）+ team_registry / team.dispatch 插件
+│   ├── src/index.ts           # 插件入口：工具 / 上下文注入 / RPC / /team/setup
+│   ├── src/setup.mjs          # 任意目录 → hub 的文件落地逻辑（纯 Node）
+│   ├── src/model.mjs          # CLI 与插件共用的模型解析
+│   ├── src/runs.mjs           # 运行记录读写
+│   ├── templates/hub/         # 插件安装后 /team/setup 写出的骨架（由脚本同步）
+│   └── scripts/sync-templates.mjs
 └── team/
     ├── registry.example.json  # 空注册表模板；实际 registry.json 是本机实例，不入库
     └── templates/             # 子项目四件套模板 + team-agent 模板

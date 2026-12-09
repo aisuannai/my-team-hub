@@ -8,9 +8,15 @@
 import { Plugin } from "@opencode/plugin"
 import { TeamKit } from "./rpc.js"
 import { describeSessionFailure } from "./dispatch-error.mjs"
-import { join, resolve } from "node:path"
+import { bootstrapHub, findRegisteredProject, readHubMarker } from "./setup.mjs"
+import { fetchGoUsage, fetchLocalUsage } from "./usage.mjs"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { tmpdir } from "node:os"
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs"
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises"
+import { normalizeModel, parseModelRef, readProjectConfig, resolveModel } from "./model.mjs"
+import { appendRunRecord, readRunRecords } from "./runs.mjs"
 
 const REGISTRY_REL = join("team", "registry.json")
 
@@ -134,16 +140,113 @@ function appendError(hubDir: string, message: string): void {
   } catch {}
 }
 
-function parseModelRef(value?: string | null) {
-  if (!value) return undefined
-  const [base, variant] = String(value).split("#")
-  const slash = base.indexOf("/")
-  if (slash <= 0 || slash === base.length - 1) return undefined
-  return {
-    providerID: base.slice(0, slash),
-    id: base.slice(slash + 1),
-    ...(variant && variant !== "default" ? { variant } : {}),
+// ——— 最近一次派发的工作流（事件驱动，GUI 订阅 workflow 事件重绘）———
+type WorkflowNodeState =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "timeout"
+  | "cancelled"
+  | "unknown"
+
+interface WorkflowNode {
+  id: string
+  parentId: string | null
+  target: string
+  kind: string
+  agent: string
+  model: string | null
+  modelSource: string
+  sessionID: string | null
+  state: WorkflowNodeState
+  startedAt: number
+  endedAt: number | null
+  elapsedMs: number | null
+  error: string | null
+  outputPath: string | null
+}
+
+interface WorkflowRecord {
+  id: string
+  hub: string
+  startedAt: number
+  rootSessionID: string
+  nodes: WorkflowNode[]
+  sessionIndex: Map<string, string>
+}
+
+const workflows = new Map<string, WorkflowRecord>()
+const workflowEmitters = new Map<string, (data: any) => void>()
+let workflowSeq = 0
+
+function newWorkflow(hubDir: string, rootSessionID: string): WorkflowRecord {
+  const wf: WorkflowRecord = {
+    id: `wf_${Date.now()}_${++workflowSeq}`,
+    hub: hubDir,
+    startedAt: Date.now(),
+    rootSessionID,
+    nodes: [],
+    sessionIndex: new Map(),
   }
+  workflows.set(hubDir, wf)
+  return wf
+}
+
+function depthOf(wf: WorkflowRecord, node: WorkflowNode): number {
+  let depth = 0
+  let cur: WorkflowNode | undefined = node
+  const guard = new Set<string>()
+  while (cur?.parentId && !guard.has(cur.id)) {
+    guard.add(cur.id)
+    cur = wf.nodes.find((n) => n.id === cur!.parentId)
+    if (cur) depth += 1
+  }
+  return depth
+}
+
+function publicWorkflow(wf: WorkflowRecord) {
+  return {
+    id: wf.id,
+    hub: wf.hub,
+    startedAt: wf.startedAt,
+    rootSessionID: wf.rootSessionID,
+    nodes: wf.nodes.map((n) => ({ ...n, depth: depthOf(wf, n) })),
+  }
+}
+
+function emitWorkflow(hubDir: string): void {
+  const wf = workflows.get(hubDir)
+  const emit = workflowEmitters.get(hubDir)
+  if (!wf || !emit) return
+  try {
+    emit(publicWorkflow(wf))
+  } catch {}
+}
+
+function nodeBySession(wf: WorkflowRecord, sessionID: string): WorkflowNode | undefined {
+  const id = wf.sessionIndex.get(sessionID)
+  return id ? wf.nodes.find((n) => n.id === id) : undefined
+}
+
+function addWorkflowNode(hubDir: string, wf: WorkflowRecord, node: WorkflowNode): void {
+  wf.nodes.push(node)
+  if (node.sessionID) wf.sessionIndex.set(node.sessionID, node.id)
+  emitWorkflow(hubDir)
+}
+
+function updateWorkflowNode(
+  hubDir: string,
+  wf: WorkflowRecord,
+  nodeId: string,
+  patch: Partial<WorkflowNode>,
+): void {
+  const node = wf.nodes.find((n) => n.id === nodeId)
+  if (!node) return
+  Object.assign(node, patch)
+  if (node.sessionID) wf.sessionIndex.set(node.sessionID, node.id)
+  if (node.endedAt && node.startedAt) node.elapsedMs = Math.max(0, node.endedAt - node.startedAt)
+  emitWorkflow(hubDir)
 }
 
 function finalAssistantText(messages: any[]): string {
@@ -178,19 +281,39 @@ export default Plugin.define({
   async setup(ctx) {
     const localDir = ctx.location.directory
     const optionHub = typeof (ctx.options as any)?.hub === "string" ? (ctx.options as any).hub as string : undefined
+    const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+    const templateDir = join(packageRoot, "templates", "hub")
 
-    const localIsHub = await isHub(localDir)
-    let hubDir: string | undefined = localIsHub ? localDir : undefined
-    if (!hubDir && optionHub && (await isHub(optionHub))) {
-      hubDir = optionHub
+    const cleanups: Array<() => Promise<void> | void> = []
+    let hubActivated = false
+    let rpcActivated = false
+
+    // 每次调用时重新判断：目录可以在会话中途由 /team/setup 变成 hub
+    const resolveHub = async (): Promise<string | undefined> => {
+      if (await isHub(localDir)) return localDir
+      const marked = readHubMarker(localDir)
+      if (marked && (await isHub(marked))) return marked
+      if (optionHub && (await isHub(optionHub))) return optionHub
+      return undefined
     }
 
-    // 没有 hub 可用（且本 location 不是 hub）：不注册任何能力
-    if (!localIsHub && !hubDir) return
+    const pathKey = (p: string) =>
+      process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p)
+    // 目标目录是否已经是某个 hub 登记在册的子项目
+    const registeredProject = async (
+      dir: string,
+    ): Promise<{ hub: string; name: string } | undefined> => {
+      const marked = readHubMarker(dir)
+      if (marked && (await isHub(marked))) return { hub: marked, name: "(已登记子项目)" }
+      const hub = await resolveHub()
+      if (!hub || pathKey(hub) === pathKey(dir)) return undefined
+      return findRegisteredProject(hub, dir) ?? undefined
+    }
 
     // —— 1) hub 专属能力：注册表注入 + 结构化管理工具（只在 hub location）——
-    const cleanups: Array<() => Promise<void> | void> = []
-    if (localIsHub) {
+    async function activateHub() {
+      if (hubActivated) return
+      hubActivated = true
       const hookReg = await ctx.session.hook("context", async (event: any) => {
         const result = await readRegistry(localDir)
         if (result.ok) {
@@ -316,12 +439,45 @@ export default Plugin.define({
                 if (m) reg.projects[name].model = m
                 else delete reg.projects[name].model
               }
+              // 子项目侧留一张归属卡：插件据此识别“我是哪个 hub 的项目”，并阻止再初始化成 hub
+              try {
+                const abs =
+                  /^[A-Za-z]:[\\/]/.test(a.directory) || a.directory.startsWith("/")
+                    ? a.directory
+                    : resolve(localDir, a.directory)
+                await mkdir(join(abs, ".opencode"), { recursive: true })
+                await writeFile(
+                  join(abs, ".opencode", "team-hub.json"),
+                  JSON.stringify({ hub: localDir }, null, 2) + "\n",
+                  "utf8",
+                )
+                const gi = join(abs, ".opencode", ".gitignore")
+                let text = ""
+                try {
+                  text = await readFile(gi, "utf8")
+                } catch {}
+                if (!text.includes("team-hub.json")) {
+                  await writeFile(
+                    gi,
+                    text + (text && !text.endsWith("\n") ? "\n" : "") + "team-hub.json\n",
+                    "utf8",
+                  )
+                }
+              } catch {}
             } else if (name && a.action === "remove") {
               if (!reg.projects[name]) return { content: `错误：项目 ${name} 不存在` }
+              const removed = reg.projects[name]
               delete reg.projects[name]
               for (const t of Object.values(reg.teams)) {
                 t.projects = t.projects.filter((p) => p !== name)
               }
+              try {
+                const abs =
+                  /^[A-Za-z]:[\\/]/.test(removed.directory) || removed.directory.startsWith("/")
+                    ? removed.directory
+                    : resolve(localDir, removed.directory)
+                await unlink(join(abs, ".opencode", "team-hub.json"))
+              } catch {}
             } else if (!name) {
               // team-only 更新：不涉及任何项目
             } else {
@@ -395,6 +551,16 @@ export default Plugin.define({
             const globalTimeout = Math.max(0, Math.min(86_400_000, Number(a.timeoutMs) || 0))
             const startedAll = Date.now()
 
+            // 工作流：来自 hub 的新派发重置「最近一次」；来自既有节点的嵌套派发挂到父节点下。
+            // 父会话既不是当前工作流根、也不是其中节点（例如旧工作流残留）时，不劫持「最近一次」，挂到当前根下。
+            let current = workflows.get(localDir)
+            let parentNode = current && parentSessionID ? nodeBySession(current, parentSessionID) : undefined
+            if (!current || !parentSessionID || parentSessionID === current.rootSessionID) {
+              current = newWorkflow(localDir, parentSessionID)
+              parentNode = undefined
+            }
+            const workflow = current
+
             const results = await mapLimit(tasks, concurrency, async (task: any) => {
               const started = Date.now()
               const teamName = String(task.team || "")
@@ -402,7 +568,7 @@ export default Plugin.define({
               const target = teamName || projectName
               let directory = ""
               let agent = ""
-              let model: string | null = null
+              let registryModel: string | undefined
               if (teamName) {
                 const team = reg.teams?.[teamName]
                 if (!team) {
@@ -410,7 +576,7 @@ export default Plugin.define({
                 }
                 directory = localDir
                 agent = String(task.agent || `team/${teamName}`)
-                model = task.model || team.model || null
+                registryModel = team.model
               } else if (projectName) {
                 const project = reg.projects[projectName]
                 if (!project) {
@@ -420,24 +586,54 @@ export default Plugin.define({
                   ? project.directory
                   : resolve(localDir, project.directory)
                 agent = String(task.agent || project.workerAgent || "worker")
-                model = task.model || project.model || null
+                registryModel = project.model
               } else {
                 return { target: "", kind: "unknown", state: "failed", elapsedMs: 0, error: "每个 task 需要 project 或 team" }
               }
+              // 与 CLI 共用同一套解析：任务参数 > 项目/hub 配置 > registry。
+              const resolved = resolveModel({
+                mode: teamName ? "team" : "project",
+                projectDir: teamName ? localDir : directory,
+                hubDir: localDir,
+                registryModel,
+                override: task.model,
+              })
+              const model = resolved.model || null
+              const modelSource = resolved.source
+              const nodeId = `${workflow.id}_n${workflow.nodes.length + 1}`
+              addWorkflowNode(localDir, workflow, {
+                id: nodeId,
+                parentId: parentNode?.id ?? null,
+                target,
+                kind: teamName ? "team" : "project",
+                agent,
+                model,
+                modelSource,
+                sessionID: null,
+                state: "queued",
+                startedAt: Date.now(),
+                endedAt: null,
+                elapsedMs: null,
+                error: null,
+                outputPath: null,
+              })
               const modelRef = parseModelRef(model || undefined)
               // 模型兜底：新建会话没解析到模型时拒绝创建——裸会话会回落全局默认模型，
               // 在被地区封锁的链路上曾整批 403（RegionError）。续聊（sessionID）不需要模型。
               if (!task.sessionID && !modelRef) {
+                const error = `未解析到模型（任务参数 / ${
+                  teamName ? "hub 配置" : "项目 .opencode 配置"
+                } / registry 均为空）：请在 registry 配 model，或在该项目 .opencode/opencode.json 配 model，或在任务里传 tasks[].model`
+                updateWorkflowNode(localDir, workflow, nodeId, { state: "failed", endedAt: Date.now(), error })
                 return {
                   target,
                   kind: teamName ? "team" : "project",
                   agent,
                   model,
+                  modelSource,
                   state: "failed",
                   elapsedMs: 0,
-                  error: `未解析到模型：请在注册表给 ${
-                    teamName ? `teams.${teamName}` : `projects.${projectName}`
-                  } 配 model（provider/model），或在任务里显式传 tasks[].model；已拒绝创建无模型会话`,
+                  error,
                 }
               }
               let prompt = String(task.prompt || "")
@@ -514,6 +710,7 @@ export default Plugin.define({
                   sessionID,
                   agent,
                   model,
+                  modelSource,
                   resumed: Boolean(task.sessionID),
                   format: task.format || "text",
                   state,
@@ -544,28 +741,82 @@ export default Plugin.define({
                   description: `team-dispatch 回执：${target} ${result.state ?? ""}`,
                 })
               }
+              // 运行记录：与 CLI 写同一份 team/dispatch-out/runs.jsonl（best-effort）。
+              const recordRun = (sessionID: string, result: any, extra: any = {}) =>
+                appendRunRecord(localDir, {
+                  mode: teamName ? "team" : "project",
+                  target,
+                  agent,
+                  model,
+                  modelSource,
+                  sessionID: sessionID || null,
+                  state: result.state,
+                  elapsedMs: result.elapsedMs ?? 0,
+                  queuedMs: result.queuedMs ?? extra.queuedMs ?? 0,
+                  timeoutMs: timeoutMs || 0,
+                  error: result.error ?? null,
+                  outputPath: result.outputPath ?? null,
+                  bytes: result.textBytes ?? 0,
+                }).catch(() => {})
               const waitMode = a.wait !== false
               try {
                 if (waitMode) {
                   const locked = await withDispatchLock(key, async () => {
                     const sessionID = await spawnSession()
+                    updateWorkflowNode(localDir, workflow, nodeId, {
+                      sessionID,
+                      state: "running",
+                      startedAt: Date.now(),
+                    })
                     return collectResult(sessionID)
                   })
-                  return { ...locked.value, queuedMs: locked.waitedMs }
+                  const result = { ...locked.value, queuedMs: locked.waitedMs }
+                  updateWorkflowNode(localDir, workflow, nodeId, {
+                    state: (result.state as WorkflowNodeState) ?? "unknown",
+                    endedAt: Date.now(),
+                    error: result.error ?? null,
+                    outputPath: result.outputPath ?? null,
+                  })
+                  void recordRun(result.sessionID, result, { queuedMs: locked.waitedMs })
+                  return result
                 }
                 // 异步：会话建好即回执；运行期进后台串行链（同 key 互斥），完成后推回本会话。
                 const locked = await withDispatchLock(key, spawnSession)
                 const sessionID = locked.value
+                updateWorkflowNode(localDir, workflow, nodeId, {
+                  sessionID,
+                  state: "running",
+                  startedAt: Date.now(),
+                })
+                // 先落一条「已派发」，让 GUI/team-status 在任务跑完前就能看到它。
+                void recordRun(sessionID, { state: "dispatched", elapsedMs: 0 }, { queuedMs: locked.waitedMs })
                 void chainWatcher(key, async () => {
                   try {
                     const result = await collectResult(sessionID)
+                    updateWorkflowNode(localDir, workflow, nodeId, {
+                      state: (result.state as WorkflowNodeState) ?? "unknown",
+                      endedAt: Date.now(),
+                      error: result.error ?? null,
+                      outputPath: result.outputPath ?? null,
+                    })
+                    void recordRun(sessionID, result, { queuedMs: locked.waitedMs })
                     try {
                       await pushReceipt(sessionID, result)
                     } catch (e) {
-                      appendError(hubDir!, `回执推送失败 ${target}：${String(e)}`)
+                      appendError(localDir, `回执推送失败 ${target}：${String(e)}`)
                     }
                   } catch (e) {
-                    appendError(hubDir!, `异步收账失败 ${target}：${String((e as any)?.stack || e)}`)
+                    appendError(localDir, `异步收账失败 ${target}：${String((e as any)?.stack || e)}`)
+                    updateWorkflowNode(localDir, workflow, nodeId, {
+                      state: "failed",
+                      endedAt: Date.now(),
+                      error: String(e),
+                    })
+                    void recordRun(
+                      sessionID,
+                      { state: "failed", elapsedMs: 0, error: String(e) },
+                      { queuedMs: locked.waitedMs },
+                    )
                     try {
                       await pushReceipt(sessionID, { state: "failed", elapsedMs: 0, error: String(e), text: "" })
                     } catch {}
@@ -577,6 +828,7 @@ export default Plugin.define({
                   sessionID,
                   agent,
                   model,
+                  modelSource,
                   resumed: Boolean(task.sessionID),
                   format: task.format || "text",
                   state: "dispatched",
@@ -584,16 +836,24 @@ export default Plugin.define({
                   note: "后台运行中；完成后回执会作为合成消息自动回到本会话（含 sessionID）。也可随时用 sessionID 续聊查询进度。",
                 }
               } catch (e) {
-                return {
+                const failed = {
                   target,
                   kind: teamName ? "team" : "project",
                   agent,
                   model,
+                  modelSource,
                   state: "failed",
                   elapsedMs: Date.now() - started,
                   queuedMs: 0,
                   error: String(e),
                 }
+                updateWorkflowNode(localDir, workflow, nodeId, {
+                  state: "failed",
+                  endedAt: Date.now(),
+                  error: String(e),
+                })
+                void recordRun("", failed)
+                return failed
               }
             })
 
@@ -610,34 +870,84 @@ export default Plugin.define({
       cleanups.push(() => toolReg.dispose())
     }
 
-    // —— 2) RPC：GUI 数据通道（hub location 与 options.hub 指定的 location 都注册）——
-    if (hubDir) {
+    // —— 2) RPC：GUI 数据通道（每个 location 都注册，方法内再解析当前 hub）——
+    async function activateRpc() {
+      if (rpcActivated) return
+      rpcActivated = true
       const rpcReg = await ctx.rpc.register(TeamKit, {
+        setup: async () => {
+          const member = await registeredProject(localDir)
+          if (member) {
+            return {
+              ok: false,
+              hubDir: localDir,
+              created: [],
+              skipped: [],
+              warnings: [],
+              error: `${localDir} 已登记为 hub ${member.hub} 的子项目（${member.name}），不能再单独初始化成 hub。先 /team/remove-project ${member.name} 再试。`,
+            } as any
+          }
+          const result = bootstrapHub({ hubDir: localDir, templateDir })
+          if (result.ok && !result.alreadyHub) {
+            await reloadConfig()
+            await activateHub()
+          }
+          return result as any
+        },
+        where: async () => {
+          const hub = await resolveHub()
+          return {
+            directory: localDir,
+            isHub: await isHub(localDir),
+            hub: hub ?? null,
+            fallback: hub && hub !== localDir ? hub : null,
+            member: (await registeredProject(localDir)) ?? null,
+          } as any
+        },
+        usage: async () => {
+          const [plan, local] = await Promise.all([fetchGoUsage(), fetchLocalUsage()])
+          return { plan, local, fetchedAt: Date.now() } as any
+        },
         registry: async () => {
-          const r = await readRegistry(hubDir!)
+          const dir = await resolveHub()
+          if (!dir) return {} as any
+          const r = await readRegistry(dir)
           return r.ok ? (r.value as any) : {}
         },
         status: async () => {
-          const r = await readRegistry(hubDir!)
+          const dir = await resolveHub()
+          if (!dir) return { projects: [] } as any
+          const r = await readRegistry(dir)
           if (!r.ok) return { projects: [] }
           const projects = await Promise.all(
             Object.entries(r.value.projects).map(async ([name, p]) => {
+              // 与派发同一套目录解析与模型解析，避免 GUI 显示 A、派发用 B。
+              const projectDir =
+                /^[A-Za-z]:[\\/]/.test(p.directory) || p.directory.startsWith("/")
+                  ? p.directory
+                  : resolve(dir, p.directory)
+
+              const cfg = readProjectConfig(projectDir)
+              const projectModel = cfg.ok ? normalizeModel(cfg.value?.model) : ""
+
+              const resolved = resolveModel({
+                mode: "project",
+                projectDir,
+                hubDir: dir,
+                registryModel: p.model,
+              })
+
               let mcp: { name: string; disabled: boolean }[] = []
               let skills: string[] = []
-              let projectModel: string | null = null
               try {
-                const cfg = JSON.parse(
-                  await readFile(join(p.directory, ".opencode", "opencode.json"), "utf8"),
-                )
-                if (typeof cfg?.model === "string" && cfg.model.trim()) projectModel = cfg.model.trim()
-                const servers = cfg?.mcp?.servers ?? {}
+                const servers = cfg.ok ? (cfg.value?.mcp?.servers ?? {}) : {}
                 mcp = Object.entries(servers).map(([n, s]: any) => ({
                   name: n,
                   disabled: !!s?.disabled,
                 }))
               } catch {}
               try {
-                const entries = await readdir(join(p.directory, ".opencode", "skills"), {
+                const entries = await readdir(join(projectDir, ".opencode", "skills"), {
                   withFileTypes: true,
                 })
                 skills = entries.filter((e) => e.isDirectory()).map((e) => e.name)
@@ -650,24 +960,116 @@ export default Plugin.define({
                 mcp,
                 skills,
                 model: p.model ?? null,
-                projectModel,
-                // 生效模型：项目配置优先，其次注册表；两者都没有则为 null（派发会直接报错）
-                effectiveModel: projectModel ?? p.model ?? null,
+                projectModel: projectModel || null,
+                // 生效模型：任务参数 > registry（hub 选定）> 项目配置；都没有则为 null（派发会直接报错）
+                effectiveModel: resolved.model || null,
+                modelSource: resolved.source,
               }
             }),
           )
           return { projects } as any
         },
+        workflow: async () => {
+          const wf = workflows.get(localDir)
+          if (wf) return { workflow: publicWorkflow(wf) } as any
+          // 进程重启后没有内存工作流：用最近一条运行记录兜底成单节点
+          const hub = await resolveHub()
+          if (!hub) return { workflow: null } as any
+          try {
+            const rows = await readRunRecords(hub, 1)
+            const rec = rows[0]
+            if (rec) {
+              const ended = rec.ts ? Date.parse(rec.ts) : Date.now()
+              const started = Number(rec.elapsedMs) > 0 ? ended - Number(rec.elapsedMs) : ended
+              return {
+                workflow: {
+                  id: `run_${rec.ts || ended}`,
+                  hub,
+                  startedAt: started,
+                  rootSessionID: "",
+                  nodes: [
+                    {
+                      id: "run_1",
+                      parentId: null,
+                      depth: 0,
+                      target: rec.target || "",
+                      kind: rec.mode || "",
+                      agent: rec.agent || "",
+                      model: rec.model || null,
+                      modelSource: rec.modelSource || "",
+                      sessionID: rec.sessionID || null,
+                      state: rec.state || "unknown",
+                      startedAt: started,
+                      endedAt: ended,
+                      elapsedMs: Number(rec.elapsedMs) || null,
+                      error: rec.error || null,
+                      outputPath: rec.outputPath || null,
+                    },
+                  ],
+                },
+              } as any
+            }
+          } catch {}
+          return { workflow: null } as any
+        },
+        runs: async () => {
+          // 派发记录：runs.jsonl 优先，兼容旧的 status.json（CLI 后台任务在跑完前也能看到 running）
+          const merged = new Map<string, any>()
+          const legacyDir = process.env.TEAM_DISPATCH_LOG_DIR || join(tmpdir(), "opencode", "dispatch")
+          try {
+            for (const name of await readdir(legacyDir)) {
+              if (!name.endsWith(".status.json")) continue
+              try {
+                const s = JSON.parse(await readFile(join(legacyDir, name), "utf8"))
+                if (!s?.state) continue
+                const key = s.sessionID || `${s.startedAt || ""}|${s.project || ""}|${s.state}`
+                merged.set(key, {
+                  ts: s.endedAt || s.startedAt || "",
+                  mode: s.mode || "",
+                  target: s.project || "",
+                  agent: s.agent || "",
+                  model: s.model || "",
+                  modelSource: s.modelSource || "",
+                  sessionID: s.sessionID || null,
+                  state: s.state,
+                  elapsedMs:
+                    s.endedAt && s.startedAt ? Date.parse(s.endedAt) - Date.parse(s.startedAt) : 0,
+                  queuedMs: 0,
+                  error: s.error || null,
+                  outputPath: null,
+                  log: s.log || "",
+                  legacy: true,
+                })
+              } catch {}
+            }
+          } catch {}
+          try {
+            const hub = await resolveHub()
+            if (hub) {
+              for (const rec of await readRunRecords(hub, 200)) {
+                const key = rec.sessionID || `${rec.ts}|${rec.target}|${rec.state}`
+                merged.set(key, rec)
+              }
+            }
+          } catch {}
+          const runs = [...merged.values()]
+            .filter((r) => r && r.ts)
+            .sort((a, b) => String(b.ts).localeCompare(String(a.ts)))
+            .slice(0, 30)
+          return { runs } as any
+        },
         sessions: async () => {
           try {
-            const r = await readRegistry(hubDir!)
-            const dirs = new Set<string>([hubDir!])
+            const hub = await resolveHub()
+            const base = hub ?? localDir
+            const r = await readRegistry(base)
+            const dirs = new Set<string>([base])
             if (r.ok) {
               for (const p of Object.values(r.value.projects)) {
                 if (!p?.directory) continue
                 const abs = /^[A-Za-z]:[\\/]/.test(p.directory) || p.directory.startsWith("/")
                   ? p.directory
-                  : join(hubDir!, p.directory)
+                  : join(base, p.directory)
                 dirs.add(abs)
               }
             }
@@ -709,7 +1111,9 @@ export default Plugin.define({
           }
         },
         updateProject: async (input: any) => {
-          const r = await readRegistry(hubDir!)
+          const hub = await resolveHub()
+          if (!hub) return { error: "当前目录不是团队 hub：请先运行 /team/setup" } as any
+          const r = await readRegistry(hub)
           if (!r.ok) return { error: (r as any).error } as any
           const reg = r.value
           const p = reg.projects[input.name as string]
@@ -717,7 +1121,7 @@ export default Plugin.define({
           const m = String(input.model ?? "").trim()
           if (m) p.model = m
           else delete p.model
-          await writeRegistry(hubDir!, reg)
+          await writeRegistry(hub, reg)
           return { ok: true, model: m || null } as any
         },
         models: async () => {
@@ -750,7 +1154,9 @@ export default Plugin.define({
           }
         },
         updateTeam: async (input: any) => {
-          const r = await readRegistry(hubDir!)
+          const hub = await resolveHub()
+          if (!hub) return { error: "当前目录不是团队 hub：请先运行 /team/setup" } as any
+          const r = await readRegistry(hub)
           if (!r.ok) return { error: (r as any).error } as any
           const reg = r.value
           const t = input.team as string
@@ -766,12 +1172,118 @@ export default Plugin.define({
             else delete next.model
           }
           reg.teams[t] = next
-          await writeRegistry(hubDir!, reg)
+          await writeRegistry(hub, reg)
           return { ok: true, model: next.model ?? null } as any
         },
       })
       cleanups.push(() => rpcReg.dispose())
+
+      // 事件出口：任何工作流变化都推一版完整快照给 GUI
+      workflowEmitters.set(localDir, (data) => {
+        void Promise.resolve(rpcReg.events.emit("workflow", data as any)).catch(() => {})
+      })
+      cleanups.push(() => {
+        workflowEmitters.delete(localDir)
+      })
+
+      // 订阅会话执行事件，把子会话状态映射到工作流节点（事件驱动，不做轮询）
+      const workflowEvents = new AbortController()
+      cleanups.push(() => workflowEvents.abort())
+      void (async () => {
+        try {
+          for await (const event of ctx.event.subscribe({ signal: workflowEvents.signal }) as any) {
+            const stateMap: Record<string, WorkflowNodeState> = {
+              "session.execution.started": "running",
+              "session.execution.succeeded": "succeeded",
+              "session.execution.failed": "failed",
+              "session.execution.interrupted": "cancelled",
+            }
+            const state = stateMap[String((event as any)?.type || "")]
+            if (!state) continue
+            const sid = String((event as any)?.data?.sessionID || "")
+            if (!sid) continue
+            const wf = workflows.get(localDir)
+            const node = wf ? nodeBySession(wf, sid) : undefined
+            if (!wf || !node) continue
+            updateWorkflowNode(localDir, wf, node.id, {
+              state,
+              ...(state === "running" ? {} : { endedAt: Date.now() }),
+            })
+          }
+        } catch {}
+      })()
     }
+
+    async function reloadConfig() {
+      for (const reload of [ctx.agent.reload, ctx.command.reload, ctx.skill.reload]) {
+        try {
+          await reload()
+        } catch {}
+      }
+    }
+
+    // —— 3) 全局 setup 命令：任意目录都能初始化成 hub ——
+    const setupReg = await ctx.command.transform((editor) => {
+      editor.add({
+        name: "team/setup",
+        description: "把当前目录（或指定目录）初始化为团队 hub：/team/setup [目录]",
+        execute: async (input: any) => {
+          const arg = String(input?.prompt?.text ?? "").trim().replace(/^["']|["']$/g, "")
+          const targetDir = arg ? resolve(localDir, arg) : localDir
+          const member = await registeredProject(targetDir)
+          const result: any = member
+            ? {
+                ok: false,
+                hubDir: targetDir,
+                created: [],
+                skipped: [],
+                warnings: [],
+                error: `${targetDir} 已登记为 hub ${member.hub} 的子项目（${member.name}），不能再单独初始化成 hub。先 /team/remove-project ${member.name} 再试。`,
+              }
+            : bootstrapHub({ hubDir: targetDir, templateDir })
+          if (result.ok && !result.alreadyHub && targetDir === localDir) {
+            await reloadConfig()
+            await activateHub()
+          }
+          const warnings = Array.isArray(result.warnings) && result.warnings.length
+            ? ["", "注意：", ...result.warnings.map((w: string) => `- ${w}`)]
+            : []
+          const text = result.ok
+            ? result.alreadyHub
+              ? `${targetDir} 已经是团队 hub。`
+              : [
+                  `已把 ${targetDir} 初始化为团队 hub。`,
+                  `写入 ${result.created.length} 个文件，跳过 ${result.skipped.length} 个已存在文件。`,
+                  "",
+                  "下一步：",
+                  targetDir === localDir
+                    ? "1. 重启 OpenCode（或重开此目录），让 orchestrator 与 /team 命令生效"
+                    : `1. 用 OpenCode 打开 ${targetDir}，让 orchestrator 与 /team 命令生效`,
+                  "2. /team/add-project <你的项目路径> 接入子项目",
+                  "3. /team/new <团队名> <项目...> 建团队头",
+                  "4. /team/verify 验收",
+                  ...warnings,
+                ].join("\n")
+            : [`初始化失败：${result.error}`, result.nestedHub ? `上级 hub：${result.nestedHub}` : ""]
+                .filter(Boolean)
+                .join("\n")
+          if (input?.sessionID) {
+            try {
+              await ctx.session.synthetic({
+                sessionID: input.sessionID,
+                text,
+                description: result.ok ? "team setup" : "team setup failed",
+              })
+            } catch {}
+          }
+        },
+      })
+    })
+    cleanups.push(() => setupReg.dispose())
+
+    // 启动时按当前状态激活；/team/setup 与 RPC setup 可补激活
+    if (await isHub(localDir)) await activateHub()
+    await activateRpc()
 
     return () => {
       for (const c of cleanups) void c()

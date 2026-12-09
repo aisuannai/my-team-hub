@@ -14,8 +14,8 @@ description: 多 agent 团队的操作手册：接入/移除项目、管理子�
 2. **MCP 版本一律 pin 具体版本号**（如 `@playwright/mcp@0.0.86`），`@latest` 会漂移导致连接失败（实测 exit 255）。
 3. **按需安装**：子项目只配置它真正需要的 MCP/skill；不需要的全局件用「同名重声明 + `disabled: true`」在项目级覆盖。**hub 自己的全局裁剪属机器本地事务**：`.opencode/opencode.json` 入库版不含 `mcp` 段；本机如需裁剪全局 MCP，在本地把同名 disabled 条目加回该文件后执行 `git update-index --skip-worktree .opencode/opencode.json`（git 永久无视此文件的本地改动）；之后 `git pull` 若报该文件冲突，先 `--no-skip-worktree` 再 stash/pull/恢复。
 4. **worker.md 必须带权限基线**：deny `git push *`、deny `webfetch`（按需调整），mode: primary，汇报四项格式固定。
-5. **派发优先走插件工具 `team.dispatch`**：在 `execute` 里调用 `tools.team.dispatch({ tasks, concurrency })`。同一项目/团队的任务自动排队（防同工作树冲突）；支持单任务 `timeoutMs`（超时中断并标记 `timeout`）、`sessionID` 续聊、`format: text|json|patch`；结果超 4KB 自动落盘到 `team/dispatch-out/`，回执只带路径 + 200 字摘要。需要长任务包或插件不可用时才写临时 md 文件走 CLI 兜底。
-6. **CLI 兜底命令**：`node bin/team-dispatch.mjs <项目名|团队名> <任务文件> --title "<tX-项目-关键词>" --wait`；派团队头再加 `--hub`。Windows/macOS/Linux 通用（Node ≥20），不再依赖 bash/setsid/python3；日志与 `status.json` 落系统临时目录 `.../opencode/dispatch/`。它按「项目 `.opencode` 配置 > registry」解析并显式传 `--model`，团队头取 `teams.<团队>.model`；两处都没有直接报错——**禁止裸 `opencode run`**，不传 `--model` 会静默落到 CLI 免费默认模型（实测一次白跑 30 分钟）。并发默认 2、上限 8；上限常量在 `plugins/team-kit/src/index.ts` 的 `DISPATCH_MAX_CONCURRENCY`。
+5. **派发优先走插件工具 `team.dispatch`**：在 `execute` 里调用 `tools.team.dispatch({ tasks, concurrency })`。同一项目/团队的任务自动排队（防同工作树冲突）；支持单任务 `timeoutMs`（超时中断并标记 `timeout`）、`sessionID` 续聊、`format: text|json|patch`；结果超 4KB 自动落盘到 `team/dispatch-out/`，回执只带路径 + 200 字摘要。需要长任务包或插件不可用时才写临时 md 文件走 CLI 兜底。每次派发完成（成功/失败/超时）都会在 `team/dispatch-out/runs.jsonl` 追加一行；用 `node bin/team-status.mjs` 查看，不要只看会话列表。
+6. **CLI 兜底命令**：`node bin/team-dispatch.mjs <项目名|团队名> <任务文件> --title "<tX-项目-关键词>" --wait`；派团队头再加 `--hub`。Windows/macOS/Linux 通用（Node ≥20）。模型按「registry（hub/GUI 选定）> 项目 `.opencode` 默认值」；团队头按「`teams.model` > hub 配置」；两处都没有直接报错。**禁止裸 `opencode run`**。插件派发的默认并发是 2、上限 8（`DISPATCH_MAX_CONCURRENCY`），CLI 不做并发限制。
 7. **确认分级**：子任务 ≥3、删文件、git push、装依赖 → 先用 question 工具征得用户确认；其余直接派发。
 8. **验收探测**：任何配置变更后跑 `opencode mcp list` + 隔离探测（见下），不要凭感觉认为配置生效。
 
@@ -29,6 +29,7 @@ description: 多 agent 团队的操作手册：接入/移除项目、管理子�
 4. 用 `team_registry` 工具登记（action=add，capabilities 写清可承接的任务类型），并设项目默认模型（action=model；先用 `opencode models` 校验模型存在）
    - 模型写在 registry，不写进项目 `.opencode/opencode.json`；只有项目需要独立覆盖时才由项目自己加 `model` 字段
    - 使用的是 `team/templates/opencode.json` 里的 `$modelNote` 说明，不是模板里的功能字段
+   - `team_registry action=add/update` 会自动在该项目写 `.opencode/team-hub.json`：`{ "hub": "<hub 绝对路径>" }`，并把 `team-hub.json` 加进项目的 `.opencode/.gitignore`。插件靠它识别“这是哪个 hub 的子项目”，并阻止把子项目再初始化成 hub；如果工具没写成功，手动补上
 5. 验收：该项目目录跑 `opencode mcp list` 确认连接状态；跑隔离探测：
    `opencode run --agent worker "不要修改任何文件。只汇报：1) 可用 MCP server 及工具名 2) 可加载 skill 列表 3) 一句话角色自述 4) AGENTS.md 第一行" --auto`
    核对：只出现本项目配置的东西；负向判据（别的项目的件）不出现
@@ -37,7 +38,8 @@ description: 多 agent 团队的操作手册：接入/移除项目、管理子�
 ### 移除项目（/team/remove-project）
 
 1. 用 `team_registry` 工具（action=remove）清登记
-2. 用 question 问用户：是否删除目录？默认保留（git 历史在）
+2. 删除该项目 `.opencode/team-hub.json`（如果存在）
+3. 用 question 问用户：是否删除目录？默认保留（git 历史在）
 
 ### 管理子项目 skill/MCP（/team/manage）
 
@@ -51,9 +53,9 @@ description: 多 agent 团队的操作手册：接入/移除项目、管理子�
 1. `team_registry`（action=list）确认目标存在，读出当前 `model`
 2. 校验模型可用：`opencode models | grep -Fxq "<provider/model>"`；不存在就停下并列出相近项
 3. `team_registry`（action=model，name=<项目> 或 team=<团队>，model=<provider/model>）写入；`--clear` 传空串清除
-4. 若是项目且该项目 `.opencode/opencode.json` 已显式配置 `model`：提示「项目配置优先，注册表值不生效」
+4. 若是项目且该项目 `.opencode/opencode.json` 已显式配置 `model`：提示「项目默认模型 = X；registry 值优先生效，清除 registry 后会回落到 X」
 5. 若是团队：提醒已生成的团队头 agent 需要把 frontmatter 的 `model:` 同步成新值（或重新 `/team/new`）
-6. 铁律：**不改子项目 `.opencode` 里的 model**；注册表只提供默认值，**不设全局默认**（两边都没有时派发直接报错）
+6. 铁律：**不改子项目 `.opencode` 里的 model**；注册表是 hub 的显式选择，**优先于项目自己的默认值**；清除注册表值后自动回落到项目默认。两边都没有时派发直接报错
 
 ### 新建 team 模式（/team/new）
 

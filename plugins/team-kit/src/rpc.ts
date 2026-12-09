@@ -6,6 +6,21 @@ const emptyObject = { type: "object", additionalProperties: false } as const
 export const TeamKit = Rpc.define({
   id: "teamkit",
   methods: {
+    // 把当前 location 初始化为 hub（GUI 的“初始化”按钮 / 插件命令共用）
+    setup: {
+      input: emptyObject,
+      output: { type: "object" },
+    },
+    // 当前 location 的身份：目录 + 是否已是 hub（GUI 判断是否显示初始化入口）
+    where: {
+      input: emptyObject,
+      output: { type: "object" },
+    },
+    // 用量：OpenCode Go 的 5h / 周 / 月窗口 + 本机 stats
+    usage: {
+      input: emptyObject,
+      output: { type: "object" },
+    },
     // 完整注册表（team/registry.json 内容）
     registry: {
       input: emptyObject,
@@ -13,6 +28,16 @@ export const TeamKit = Rpc.define({
     },
     // 各项目聚合状态：MCP 配置、skill 清单
     status: {
+      input: emptyObject,
+      output: { type: "object" },
+    },
+    // 最近一次派发的工作流快照（事件 workflow 会持续推送更新）
+    workflow: {
+      input: emptyObject,
+      output: { type: "object" },
+    },
+    // 派发记录（runs.jsonl + 旧 status.json），GUI 任务进度用
+    runs: {
       input: emptyObject,
       output: { type: "object" },
     },
@@ -57,5 +82,10 @@ export const TeamKit = Rpc.define({
     },
 
   },
-  events: {},
+  events: {
+    // 工作流每次变化都推一版完整快照，GUI 订阅后按事件重绘（不做轮询）
+    workflow: {
+      schema: { type: "object" },
+    },
+  },
 })
