@@ -259,6 +259,14 @@ npm publish
 
 发布后用户在任意机器执行 `opencode plugin add opencode-team-kit` 即可；升级用 `opencode plugin update`。
 
+离线分发不需要 npm：
+
+```bash
+npm run pack:offline      # -> dist-offline/opencode-team-kit-<版本>/
+```
+
+产出 `opencode-team-kit/`（已解压、可直接填进 `plugins[].package`）＋ `.tgz` ＋ `安装说明.txt` ＋ `SHA256SUMS.txt`，整个目录拷给目标机即可。该脚本会先校验 `dist/gui-experimental.cjs` 存在，改过 GUI 请先 `npm run build`。
+
 ## 历史踩坑沉淀（铁律，详见模板里的 team-ops 手册）
 
 - 子项目必须在 hub **同级或独立目录**，放进 hub 子目录会因配置向上合并而隔离失效

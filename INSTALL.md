@@ -21,8 +21,8 @@ opencode plugin list          # 确认能看到 opencode-team-kit
 
 ### 方式 B：离线目录（内网 / 无 npm 环境）
 
-1. 取包：在源码机器上 `npm pack`，把 `opencode-team-kit-<版本>.tgz` 拷到目标机并解压；或直接拷贝整个源码仓库
-2. 放到固定目录，例如 `D:/tools/opencode-team-kit` 或 `/opt/opencode-team-kit`
+1. 取包：在源码机器上执行 `npm run pack:offline`，得到 `dist-offline/opencode-team-kit-<版本>/`（含已解压的插件目录、`.tgz`、`安装说明.txt`、`SHA256SUMS.txt`）；也可只 `npm pack` 拿 `.tgz`
+2. 把其中的 `opencode-team-kit/` 放到目标机固定目录，例如 `D:/tools/opencode-team-kit` 或 `/opt/opencode-team-kit`
 3. 编辑全局配置 `~/.config/opencode/opencode.json(c)`：
 
 ```jsonc

@@ -29,7 +29,8 @@
   "scripts": {
     "build": "vite build",
     "test": "node setup-selftest.mjs && node model-selftest.mjs && node dispatch-error-selftest.mjs && node runlog-selftest.mjs",
-    "install:local": "node scripts/install-local.mjs"
+    "install:local": "node scripts/install-local.mjs",
+    "pack:offline": "node scripts/pack-offline.mjs"
   },
   "peerDependencies": {
     "@opencode/plugin": ">=2.4.3",
