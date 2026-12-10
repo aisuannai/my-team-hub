@@ -2,7 +2,7 @@
 /**
  * dispatch-error-selftest.mjs — 失败回执 error 字段摘要（A2②）
  *
- * 用法：node plugins/team-kit/dispatch-error-selftest.mjs
+ * 用法：node dispatch-error-selftest.mjs
  *
  * 断言：
  *   1. idle.error 直出：错误摘要 + 首行

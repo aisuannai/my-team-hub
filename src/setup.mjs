@@ -1,7 +1,7 @@
 // 把任意目录初始化为团队 hub 的落地逻辑。
 // 纯 Node，不依赖 OpenCode 运行时：插件命令、RPC、自测脚本共用这一份。
 //
-// 模板来自插件包内的 templates/hub/（由 scripts/sync-templates.mjs 从仓库同步）。
+// 模板来自插件包内的 templates/hub/（仓库内即唯一来源，不再有同步步骤）。
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 

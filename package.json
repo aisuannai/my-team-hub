@@ -29,8 +29,7 @@
   "scripts": {
     "build": "vite build",
     "test": "node setup-selftest.mjs && node model-selftest.mjs && node dispatch-error-selftest.mjs && node runlog-selftest.mjs",
-    "sync-templates": "node scripts/sync-templates.mjs",
-    "check-templates": "node scripts/sync-templates.mjs --check"
+    "install:local": "node scripts/install-local.mjs"
   },
   "peerDependencies": {
     "@opencode/plugin": ">=2.4.3",

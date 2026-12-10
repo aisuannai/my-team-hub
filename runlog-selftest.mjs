@@ -2,7 +2,7 @@
 /**
  * runlog-selftest.mjs — 运行记录读写自测。
  *
- * 用法：node plugins/team-kit/runlog-selftest.mjs
+ * 用法：node runlog-selftest.mjs
  *
  * 断言：
  *   1. 追加一行后可读回，字段完整

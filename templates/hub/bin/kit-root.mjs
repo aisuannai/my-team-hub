@@ -1,5 +1,5 @@
 // 解析 team-kit 的安装位置，让 hub 里的 bin/*.mjs 不依赖固定的目录结构。
-// 顺序：TEAM_KIT_ROOT > <hub>/.opencode/team-kit.json > <hub>/plugins/team-kit（仓库开发态）
+// 顺序：TEAM_KIT_ROOT > <hub>/.opencode/team-kit.json > <hub>/plugins/team-kit（旧仓库开发态兜底）
 import { existsSync, readFileSync } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"

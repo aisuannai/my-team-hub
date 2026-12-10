@@ -1,155 +1,131 @@
-# OpenCode Team Kit — 安装到新电脑指南
+# OpenCode Team Kit — 安装指南
 
-把多 agent 团队协作能力带到任意一台新电脑：装好本仓库后，你指定的几个项目就能像一个团队一样干活（orchestrator 编排 + 各项目 worker 隔离执行）。
+把多 agent 团队协作能力装到任意一台电脑：装好插件 → 把任意目录初始化成 hub → 接入你的项目。插件安装位置与 hub 目录互不写入，换电脑只需重装插件 + 重建 hub 实例数据。
 
 ## 前置要求（每台电脑一次）
 
-1. **OpenCode**：`npm install -g opencode`（或参考 opencode.ai 官方安装方式）
-2. **Node.js ≥ 20**（子项目 MCP server 与派发器依赖它）
-3. **Git**（本 kit 与各项目都需要）
-4. **模型登录**：在 hub 目录打开 `opencode`，用 `/models` 选择 provider 并登录；或给本 kit 的 `.opencode/opencode.json` 与各项目配置改用 `{env:XXX_API_KEY}` 环境变量
+1. **OpenCode ≥ 2.4.3**（`opencode --version` 确认）
+2. **Node.js ≥ 20**（CLI 派发器依赖；Windows 不需要 WSL / Git Bash）
+3. **Git**
+4. **模型登录**：在任意目录打开 OpenCode，用 `/models` 登录 provider；或用 `{env:XXX_API_KEY}` 环境变量
+5. 本 kit **不预设任何模型**，解析不到模型时派发会直接报错，不会回落免费模型
 
-## 安装方式
+## 安装插件
 
-### 方式 A：插件安装（推荐，任意目录可成 hub）
-
-前提：`opencode-team-kit` 已发布到 npm（或你本地 `npm publish` 到自己的 registry）。
+### 方式 A：npm（已发布时最省事）
 
 ```bash
 opencode plugin add opencode-team-kit
 opencode plugin list          # 确认能看到 opencode-team-kit
 ```
 
-> 如果全局配置里已经有指向本仓库 `plugins/team-kit` 的旧条目，先删掉它，避免同一插件加载两次。
+### 方式 B：离线目录（内网 / 无 npm 环境）
 
-然后打开**任意目录**，在 OpenCode 里执行：
+1. 取包：在源码机器上 `npm pack`，把 `opencode-team-kit-<版本>.tgz` 拷到目标机并解压；或直接拷贝整个源码仓库
+2. 放到固定目录，例如 `D:/tools/opencode-team-kit` 或 `/opt/opencode-team-kit`
+3. 编辑全局配置 `~/.config/opencode/opencode.json(c)`：
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "/opt/opencode-team-kit"   // 绝对路径，用正斜杠；Windows 写 D:/tools/opencode-team-kit
+      // 可选：让其他项目窗口的 Team 面板读取某个 hub
+      // "options": { "hub": "<hub 绝对路径>" }
+    }
+  ]
+}
+```
+
+> 插件不需要 `node_modules`：`@opencode/plugin`、`effect`、`solid-js` 由 OpenCode 运行时提供。
+> 同一插件只能加载一次：如果全局配置里已有指向别处的旧条目，先删掉。
+
+### 方式 C：开发态（改源码时）
+
+```bash
+npm install
+npm run build              # 重建 GUI 产物（改了 src/gui.tsx 才需要）
+npm run install:local      # 同步到 ../opencode-team-kit，可用 TEAM_KIT_INSTALL_DIR 覆盖
+```
+
+然后重启 OpenCode。安装目录的 `plugins[].package` 指向同步目标即可。
+
+## 把目录初始化成 hub
+
+打开目标目录（**不要**是某个已有 hub 的子目录），执行：
 
 ```
 /team/setup
 ```
 
-它会把当前目录初始化成 hub（写入 orchestrator、`/team` 命令、team-ops 手册、registry 与子项目模板）。Desktop 的 Team 面板在非 hub 目录也会显示「把此目录设为 hub」按钮，效果相同。
+也可以 `/team/setup <目录>` 从当前窗口初始化另一个同级目录；Desktop 的 Team 面板在非 hub 目录会显示「把此目录设为 hub」按钮，效果相同。
 
-> 也可以 `/team/setup <目录>` 从当前窗口初始化另一个同级目录。
+它会写入 21 个文件：`AGENTS.md`、`.opencode/`（orchestrator、`/team` 命令组、team-ops 手册、opencode.json、team-kit.json）、`team/registry.json`、`team/templates/`、`bin/*.mjs`。已有文件不会被覆盖（`AGENTS.md` 与 `opencode.json` 保留原样，只给提示）。
 
-> `opencode plugin add` 只接受 npm / Git 包名。插件包在 `plugins/team-kit/` 子目录里，发布时在该目录执行 `npm publish`；Git 直装需要把该目录作为独立仓库。
+## 初始化清单
 
-### 方式 B：克隆本仓库（当前开发形态）
+1. **选模型**：`/models` 登录 provider，或在 registry / 项目配置里设 `model`
+2. **接入项目**：逐个执行 `/team/add-project <项目路径>`（自动生成子项目四件套并登记）
+3. **建团队头**：`/team/new <团队名> <项目...>`，每个团队一条
+4. **验收**：`/team/verify` 全绿即就绪
 
-```bash
-git clone <本仓库地址> <你的目录>
-cd <你的目录>
-opencode
-```
+## 升级
 
-启动后 OpenCode 会自动加载：orchestrator agent（默认）、`/team` 命令组、team-ops 操作手册、team-kit 插件（注册表工具 + 上下文注入 + `team.dispatch`）。
+- **npm 安装**：`opencode plugin update opencode-team-kit`
+- **离线目录**：用新版本覆盖安装目录（建议先删旧目录再解压）
+- **开发态**：`git pull` → `npm run build`（如 GUI 有变）→ `npm run install:local`
+- 升级后重启 OpenCode；hub 里的 `.opencode/team-kit.json` 记录的是安装路径，若安装目录变了需同步修改（或设 `TEAM_KIT_ROOT`）
 
-## 克隆后初始化清单（方式 B 必做；方式 A 用 /team/setup 代替）
+## Desktop GUI（Team 面板）
 
-本仓库只含 **kit 骨架**；注册表与团队头 agent 都是各机器的实例数据，**不入库**，clone 后从零建档：
+安装插件后重启 Desktop：侧边栏 **+** → 「Team 面板」。
 
-1. **选模型**：本 kit **不预设任何模型**（模型默认值属于机器本地层，放你的全局配置 `~/.config/opencode/opencode.json`）。首次启动用 `/models` 登录你的 provider 并选定默认模型，否则会话起不来
-2. **恢复空注册表**：复制 `team/registry.example.json` 为 `team/registry.json`（GUI Team 面板和 team_registry 工具都以该文件存在为前提）
-3. **接入项目**：对 orchestrator 逐个执行 `/team/add-project <路径>`（见下节，会自动生成子项目四件套并登记）
-4. **重建团队头**：`/team/new <团队名> <项目名...>`，每个团队一条；团队头 agent（`.opencode/agents/team/<名>.md`）由模板生成，属实例数据
-5. **验收**：`/team/verify` 全绿即就绪
+- 当前目录不是 hub：显示「把此目录设为 hub」
+- 当前目录是 hub：项目卡片、团队、最近派发、工作流
+- 「用量」tab：OpenCode Go 5 小时 / 本周 / 本月，以及本机今日 / 7 天 / 30 天统计；停留在用量页时每分钟刷新
 
-> 方式 A 不需要手工复制骨架：`/team/setup` 会一次写完第 2 步与 orchestrator / 命令 / skill / 模板；团队头仍用 `/team/new` 生成。
+数据来源：`GET https://opencode.ai/zen/go/v1/usage`（Bearer opencode-go key，经 `opencode auth export` 读取并缓存 5 分钟）+ `opencode stats --json`。
 
-## 接入你的项目
-
-对 orchestrator 逐个执行（每个项目一条）：
-
-```
-/team/add-project <你的项目路径>/projectA
-/team/add-project <你的项目路径>/projectB
-```
-
-它会自动完成：从 `team/templates/` 生成子项目四件套（AGENTS.md / opencode.json / worker agent / 约定 skill）、按需配置 MCP（pin 版本）、git init（若无）、登记 `team/registry.json`、跑隔离探测验收。
-
-> demo-backend / demo-frontend / pi-study 是作者本机的示例项目，**不在仓库里**；你按上一条接入自己的项目即可，各自独立、互不影响。
-
-## 用量面板（GUI）
-
-Team 面板 →「用量」tab：
-
-- OpenCode Go 的 **5 小时 / 本周 / 本月** 百分比、剩余、重置倒计时
-- 本机 **今日 / 7 天 / 30 天**：会话、提问、token、缓存读、成本
-- 停留在用量页时每分钟自动刷新
-
-数据来源：`GET https://opencode.ai/zen/go/v1/usage`（Bearer opencode-go key，凭据经 `opencode auth export` 读取并缓存 5 分钟）+ `opencode stats --json`。其他 provider 只显示本机统计。
+GUI 从 `package.json` 的 `exports["./gui-experimental"]` 加载 `dist/gui-experimental.cjs`，仓库里已含构建产物。
 
 ## TUI 面板
 
-TUI 入口在插件包 `src/tui.tsx`，只读总览（当前目录、项目/团队、Go 用量、本机今日、最近派发）。
+只读总览：当前目录、项目/团队、Go 用量、本机今日统计、最近派发。
 
-打开方式：
+打开方式：`/team-panel`、`Ctrl+X T`、命令面板 `Ctrl+P` 搜索 `Team`。
 
-- 斜杠命令：`/team-panel`
-- 快捷键：`Ctrl+X T`
-- 命令面板：`Ctrl+P` 搜索 `Team`
-
-npm 安装后如果 CLI 没有自动加载 TUI 入口，在 `~/.config/opencode/cli.json` 加：
+npm 安装后若 CLI 没自动加载 TUI 入口，在 `~/.config/opencode/cli.json` 加：
 
 ```json
 { "plugins": ["opencode-team-kit"] }
 ```
 
-本地开发（本仓库）用自动发现目录：`~/.config/opencode/plugins/team-kit/` 放 `tui.ts`（转发到本包 `src/tui.tsx`）和 `index.ts` 占位；详见 `plugins/team-kit/README.md`。
-
 ## 日常使用
 
-- 直接对 orchestrator 说需求："后端加 xx 接口，前端调用它"——orchestrator 只负责指路和转办；任务落到对应团队头手上后，拆分、派发、中转、汇总全自动
-- 查询类问题（"学到哪了 / 接口什么样"）同样告诉 orchestrator，它会转成查询任务单交给对应团队头，不自己翻子项目
-- 管理命令：`/team/status`（体检）、`/team/manage`（改子项目 skill/MCP）、`/team/new`（新建 team 模式）、`/team/verify`（验收）、`/team/model`（设派发模型）
-- 切换 team：`/agent team/<名>`（切回 `/agent orchestrator`）
+- 直接对 orchestrator 说需求：「后端加 xx 接口，前端调用它」→ 指路、转办、拆分、派发、中转、汇总
+- 查询类问题（「学到哪了 / 接口什么样」）同样交给 orchestrator，它会转成查询任务单给团队头
+- 管理命令：`/team/status`、`/team/manage`、`/team/new`、`/team/verify`、`/team/model`
+- 切换团队：`/agent team/<名>`（切回 `/agent orchestrator`）
 
-## 新建 team 模式
+## 派发与兜底
 
-```
-/team/new <team名> <项目名...>
-```
+- 优先用插件工具 `team.dispatch`：长任务 `wait:false`，完成后回执自动回到会话；同项目/同团队自动排队，默认并发 2
+- 兜底 CLI：`node bin/team-dispatch.mjs <项目> <任务文件>`（`--dry-run`、插件不可用、或需要 detached 存活时）
+- 冒烟（不跑模型、不产生费用）：`node bin/team-dispatch.mjs <项目> <任务文件> --dry-run`；派团队头加 `--hub`
+- 两者共用同一套模型解析：项目 registry > 项目 `.opencode`；团队 `teams.model` > hub 配置；解析不到直接报错
+- 运行记录：hub 的 `team/dispatch-out/runs.jsonl`（本机数据，不入库）；`node bin/team-status.mjs` 可查
 
-生成嵌套 agent（`.opencode/agents/team/<名>.md`）并登记 `teams.<名>`，用 `/agent team/<名>` 切换。
-
-## 本机特有的配置（clone 不携带）
+## 本机特有的数据（不随包/仓库走）
 
 - 模型 API key（建议环境变量）
-- `~/.config/opencode/` 下的个人全局配置（全局 agents/skills/主题等）
-- 各项目自己的代码仓库（正常各自 git clone）
-- `team/registry.json` 与 `.opencode/agents/team/*.md`（实例数据，见上文初始化清单）
+- `~/.config/opencode/` 下的个人全局配置
+- hub 的 `team/registry.json`、`.opencode/agents/team/*.md`、`.opencode/team-kit.json`、`team/dispatch-out/`
+- 各子项目的 `.opencode/team-hub.json` 与四件套
 
-## 升级本 kit
-
-```bash
-cd <你的目录> && git pull
-```
-
-OpenCode 会热加载配置变化；若插件逻辑有变，重启一次 `opencode service restart` 即可。
-
-## Windows 派发器（v1.1）
-
-- 派发优先用插件工具 `team.dispatch`（长任务 `wait:false`，完成后回执自动回到会话）；插件不可用、需要 `--dry-run`、或需要进程重启后仍存活时，用 `node bin/team-dispatch.mjs` 兜底。两者共用同一套模型解析。
-- 旧版 `bin/team-dispatch`（bash）只保留给 Unix；Windows 上不要调用它，也不要用 WSL 绕。
-- 已生成的团队头 agent 不会自动更新：重新跑 `/team/new <团队> <项目...>`，或手动在 `.opencode/agents/team/<名>.md` frontmatter 加 `model: <provider/model>`，并删掉 `{{TEAM_MODEL_LINE}}` 占位行。
-- 新版派发默认不归档会话，GUI 会话列表可见；需要隐藏时给派发器加 `--archived`。
-- 冒烟（不跑模型、不产生费用）：`node bin/team-dispatch.mjs <项目> <任务文件> --dry-run`；派团队头加 `--hub`。
-- 状态与日志默认在系统临时目录的 `opencode/dispatch/`，`status.json` 含 pid / sessionID / exitCode / 日志路径。
+换电脑时这些都要重建：`/team/setup` → `/team/add-project` → `/team/new` → `/team/verify`。
 
 ## 版本路线
 
 - **v1**：Git 模板仓库形态，零 npm 发布成本
-- **v2（已实装，v1.1）**：server 插件发布为 npm 包，`opencode plugin add opencode-team-kit` 安装；任意目录 `/team/setup` 即成 hub，支持 `opencode plugin update` 统一升级
-- **v3**：GUI part 随包提供。`opencode plugin add` 会把包装进**全局** `~/.config/opencode/opencode.json(c)`（Desktop 的 GUI 只从全局配置加载）。如果是手动配置，长这样：
-
-  ```jsonc
-  "plugins": [
-    {
-      "package": "opencode-team-kit",
-      // 可选：让其他项目窗口的 Team 面板读取这个 hub
-      // "options": { "hub": "<hub 绝对路径>" }
-    }
-  ]
-  ```
-
-  重启 OpenCode Desktop：侧边栏 **+** 菜单 → "Team 面板"（项目卡片、各项目 MCP/skill 状态、最近派发会话），输入框上方有 "Team · N 项目" 药丸。非 hub 目录的面板会显示「把此目录设为 hub」；`options.hub` 让其他项目窗口也能读到指定 hub 的注册表。首次构建 GUI bundle：`cd plugins/team-kit && npm install && npx vite build`（本仓库已含构建产物 dist/，克隆即用）。
+- **v2（v1.1，当前）**：插件化 + npm 包 `opencode-team-kit`；任意目录 `/team/setup` 即成 hub；GUI / TUI 面板随包提供
+- **v3**：仓库与 hub 彻底分离——本仓库只做插件源码，hub 实例一律在独立目录

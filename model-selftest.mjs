@@ -2,7 +2,7 @@
 /**
  * model-selftest.mjs — 共享模型解析（CLI 与插件同一函数）的优先级 fixture。
  *
- * 用法：node plugins/team-kit/model-selftest.mjs
+ * 用法：node model-selftest.mjs
  *
  * 断言矩阵：
  *   1. 项目配置 A + registry B   → B / registry（hub 选定优先）

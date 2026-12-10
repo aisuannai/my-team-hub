@@ -4,7 +4,7 @@
 //
 // hub 解析优先级：options.hub（全局配置显式指定，推荐）> 本 location 的 team/registry.json 自动探测。
 // 全局配置示例：
-//   "plugins": [{ "package": "<kit绝对路径>/plugins/team-kit", "options": { "hub": "<kit绝对路径>" } }]
+//   "plugins": [{ "package": "<kit安装目录>", "options": { "hub": "<hub绝对路径>" } }]
 import { Plugin } from "@opencode/plugin"
 import { TeamKit } from "./rpc.js"
 import { describeSessionFailure } from "./dispatch-error.mjs"

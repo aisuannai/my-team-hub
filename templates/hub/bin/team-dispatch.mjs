@@ -73,8 +73,8 @@ function die(msg, code = 1) {
   process.exit(code)
 }
 
-// stripJsonc / normalizeModel / 项目配置解析都改由 plugins/team-kit/src/model.mjs 提供，
-// 保证 CLI 与插件 team.dispatch 用同一套优先级（见 PLAN-dispatch-convergence.md）。
+// stripJsonc / normalizeModel / 项目配置解析都改由 kit 的 src/model.mjs 提供，
+// 保证 CLI 与插件 team.dispatch 用同一套优先级（实现见 kit 的 src/model.mjs）。
 function readJsonc(path) {
   try {
     return { ok: true, value: JSON.parse(stripJsonc(readFileSync(path, "utf8"))) }
